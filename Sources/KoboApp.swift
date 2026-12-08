@@ -29,16 +29,37 @@ struct KoboApp: App {
         }
         .defaultSize(width: 920, height: 780)
         .handlesExternalEvents(matching: [])
+
+        WindowGroup("Tableau", for: BoardReference.self) { $reference in
+            if let reference {
+                BoardWindow(reference: reference)
+                    .environment(store)
+                    .frame(minWidth: 700, minHeight: 500)
+                    .preferredColorScheme(.dark)
+            }
+        }
+        .defaultSize(width: 1400, height: 900)
+        .handlesExternalEvents(matching: [])
     }
 }
 
-/// Opens `kobo://session/<id>` in that session's window, the link Island will use from the notch.
+/// Opens `kobo://session/<id>` in that session's window (the link Island uses from the notch),
+/// and `kobo://board/<id>?folder=<path>` in a board window.
 private struct SessionLinkHandler: ViewModifier {
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
         content.onOpenURL { url in
-            guard url.scheme == "kobo", url.host() == "session" else {
+            guard url.scheme == "kobo" else {
+                return
+            }
+            if url.host() == "board",
+               let folder = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "folder" })?.value,
+               !url.lastPathComponent.isEmpty {
+                openWindow(value: BoardReference(sessionID: url.lastPathComponent, folder: folder))
+                return
+            }
+            guard url.host() == "session" else {
                 return
             }
             let sessionID = url.lastPathComponent

@@ -36,6 +36,15 @@ struct ToileView: View {
                 }
                 .help("Lancer une session Claude dans un dossier")
             }
+            if !store.pinnedPreviews.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Toggle(isOn: $store.showPinnedPreviews) {
+                        Label("Maquettes visibles", systemImage: "photo.on.rectangle")
+                    }
+                    .toggleStyle(.button)
+                    .help("Afficher les maquettes posées sur les cartes")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Toggle(isOn: $store.showClaudeDesktopSessions) {
                     Label("Sessions Claude Desktop", systemImage: "macwindow")
@@ -179,6 +188,7 @@ private struct SessionCard: View {
         Button {
             openWindow(value: session.id)
         } label: {
+            VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 CompanionView(state: state, color: style.color, size: 44)
                     .padding(.top, 2)
@@ -194,6 +204,10 @@ private struct SessionCard: View {
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
+            }
+            if let mockup = pinnedMockup {
+                MockupThumbnail(file: mockup)
+            }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,6 +230,18 @@ private struct SessionCard: View {
         .accessibilityLabel("\(session.title), \(subtitle(for: state))")
     }
 
+    /// The mockup the user put on the canvas from the session's preview, if it still exists.
+    private var pinnedMockup: SessionFile? {
+        guard store.showPinnedPreviews, let path = store.pinnedPreview(for: session.id) else {
+            return nil
+        }
+        let url = URL(fileURLWithPath: path)
+        guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else {
+            return nil
+        }
+        return SessionFile(path: path, lastTouched: date, versions: [FileVersion(number: 1, url: url, date: date, isCurrent: true)])
+    }
+
     private func background(for state: SessionState, color: Color) -> Color {
         switch state {
         case .waiting: color.mix(with: Theme.card, by: 0.82)
@@ -236,6 +262,28 @@ private struct SessionCard: View {
             return "Travaille…"
         case .sleeping:
             return "Terminée · \(when)"
+        }
+    }
+}
+
+private struct MockupThumbnail: View {
+    let file: SessionFile
+    private static let width: CGFloat = 252
+    private static let height: CGFloat = 158
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let version = file.versions.last {
+                PreviewContent(file: file, version: version, zoom: Self.width / 1280)
+                    .frame(width: Self.width, height: Self.height)
+                    .background(file.kind == .web ? Color.white : Theme.raised)
+                    .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            Label(file.name, systemImage: "pin.fill")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
         }
     }
 }

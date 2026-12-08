@@ -47,6 +47,11 @@ private struct SessionContent: View {
     @State private var transcript: TranscriptModel?
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
+    @State private var outputs: SessionOutputsModel?
+    @State private var showsPreview: Bool?
+    @State private var previewTab: PreviewTab = .preview
+    @State private var previewPath: String?
+    @State private var previewVersion: Int?
 
     private var live: LiveSession? {
         store.live[session.id]
@@ -59,14 +64,69 @@ private struct SessionContent: View {
         VStack(spacing: 0) {
             header(style: style, state: state)
             Divider()
-            conversation(style: style)
-            composer(style: style)
+            HSplitView {
+                VStack(spacing: 0) {
+                    conversation(style: style)
+                    composer(style: style)
+                }
+                .frame(minWidth: 380, maxWidth: .infinity)
+                if showsPreview == true, let outputs {
+                    PreviewPanel(
+                        session: session,
+                        outputs: outputs.outputs,
+                        accent: style.color,
+                        tab: $previewTab,
+                        selectedPath: $previewPath,
+                        selectedVersion: $previewVersion
+                    )
+                    .frame(minWidth: 380, idealWidth: 560, maxWidth: .infinity)
+                }
+            }
         }
         .background(Color(hex: 0x1B1B1E))
         .task(id: session.id) {
             let model = TranscriptModel(fileURL: session.fileURL)
             transcript = model
             await model.follow()
+        }
+        .task(id: session.id) {
+            let model = SessionOutputsModel(session: session)
+            outputs = model
+            await model.follow { previous, updated in
+                revealNewVisualFile(previous: previous, updated: updated)
+            }
+        }
+        .onChange(of: outputs?.isLoaded) {
+            if showsPreview == nil, outputs?.isLoaded == true {
+                let hasVisuals = outputs?.outputs.visualFiles.isEmpty == false
+                showsPreview = hasVisuals
+                if hasVisuals {
+                    previewTab = .board
+                }
+            }
+        }
+    }
+
+    /// Claude just wrote or changed something to look at: show it, like "J'ai une maquette à te montrer".
+    private func revealNewVisualFile(previous: SessionOutputs, updated: SessionOutputs) {
+        let before = Dictionary(previous.files.map { ($0.path, $0.versions.last?.date) }, uniquingKeysWith: { first, _ in first })
+        guard let changed = updated.visualFiles.first(where: { before[$0.path] == nil || before[$0.path] != $0.versions.last?.date }) else {
+            return
+        }
+        withAnimation(.snappy) {
+            previewPath = changed.path
+            previewVersion = nil
+            previewTab = .preview
+            showsPreview = true
+        }
+    }
+
+    private func showFile(_ path: String) {
+        withAnimation(.snappy) {
+            previewPath = path
+            previewVersion = nil
+            previewTab = .preview
+            showsPreview = true
         }
     }
 
@@ -85,6 +145,16 @@ private struct SessionContent: View {
                 .foregroundStyle(Theme.secondaryText)
             }
             Spacer()
+            Button {
+                withAnimation(.snappy) {
+                    showsPreview = !(showsPreview ?? false)
+                }
+            } label: {
+                Label(showsPreview == true ? "Masquer l'aperçu" : "Aperçu", systemImage: "sidebar.right")
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .help("Montrer les fichiers et maquettes de la session")
             Text(stateLabel(state))
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
@@ -102,7 +172,7 @@ private struct SessionContent: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(transcript.items) { item in
-                        ChatItemView(item: item, accent: style.color)
+                        ChatItemView(item: item, accent: style.color, onShowFile: showFile)
                     }
                     if transcript.items.isEmpty, live?.isBusy != true {
                         Text("Écris ta première demande pour \(session.projectName).")
@@ -214,6 +284,7 @@ private struct SessionContent: View {
 private struct ChatItemView: View {
     let item: ChatItem
     let accent: Color
+    let onShowFile: (String) -> Void
 
     var body: some View {
         switch item.kind {
@@ -242,6 +313,46 @@ private struct ChatItemView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
         case .tools(let tools):
+            VStack(alignment: .leading, spacing: 8) {
+                toolChips(tools)
+                ForEach(visualFiles(in: tools), id: \.self) { path in
+                    Button {
+                        onShowFile(path)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: PreviewKind(path: path) == .image ? "photo" : "safari")
+                                .font(.system(size: 15))
+                                .frame(width: 34, height: 34)
+                                .background(accent.opacity(0.25), in: .rect(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(URL(fileURLWithPath: path).lastPathComponent)
+                                    .fontWeight(.semibold)
+                                Text("Voir l'aperçu")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: 320, alignment: .leading)
+                        .background(Theme.raised, in: .rect(cornerRadius: 14, style: .continuous))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func visualFiles(in tools: [ToolUse]) -> [String] {
+        var seen: [String] = []
+        for path in tools.compactMap(\.filePath) where PreviewKind(path: path).isVisual && !seen.contains(path) {
+            seen.append(path)
+        }
+        return seen
+    }
+
+    private func toolChips(_ tools: [ToolUse]) -> some View {
             FlowLayout(spacing: 6) {
                 ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
                     HStack(spacing: 5) {
@@ -257,7 +368,6 @@ private struct ChatItemView: View {
                     .background(Theme.raised, in: .capsule)
                 }
             }
-        }
     }
 
     private func markdown(_ text: String) -> AttributedString {

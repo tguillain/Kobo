@@ -116,7 +116,13 @@ enum TranscriptEntry {
                 }
             case "tool_use":
                 let name = block["name"] as? String ?? "Outil"
-                tools.append(ToolUse(name: displayName(forTool: name), detail: toolDetail(block["input"])))
+                let input = block["input"] as? [String: Any]
+                let writesFile = ["Write", "Edit", "MultiEdit"].contains(name)
+                tools.append(ToolUse(
+                    name: displayName(forTool: name),
+                    detail: toolDetail(input),
+                    filePath: writesFile ? input?["file_path"] as? String : nil
+                ))
             default:
                 break
             }

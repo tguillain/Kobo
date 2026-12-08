@@ -5,6 +5,8 @@ import Observation
 @MainActor
 final class SessionStore {
     private static let showDesktopKey = "showClaudeDesktopSessions"
+    private static let pinnedPreviewsKey = "pinnedPreviews"
+    private static let showPinnedKey = "showPinnedPreviews"
     private static let refreshInterval: Duration = .seconds(2)
 
     private(set) var sessions: [SessionSummary] = []
@@ -18,6 +20,19 @@ final class SessionStore {
         }
     }
 
+    /// Mockups put on the canvas: session id → file path, shown on that session's card.
+    private(set) var pinnedPreviews: [String: String] {
+        didSet {
+            UserDefaults.standard.set(pinnedPreviews, forKey: Self.pinnedPreviewsKey)
+        }
+    }
+
+    var showPinnedPreviews: Bool {
+        didSet {
+            UserDefaults.standard.set(showPinnedPreviews, forKey: Self.showPinnedKey)
+        }
+    }
+
     @ObservationIgnored private let scanner: SessionScanner
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
@@ -25,6 +40,8 @@ final class SessionStore {
         let root = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/projects")
         scanner = SessionScanner(root: root)
         showClaudeDesktopSessions = UserDefaults.standard.bool(forKey: Self.showDesktopKey)
+        pinnedPreviews = UserDefaults.standard.dictionary(forKey: Self.pinnedPreviewsKey) as? [String: String] ?? [:]
+        showPinnedPreviews = UserDefaults.standard.object(forKey: Self.showPinnedKey) as? Bool ?? true
     }
 
     func start() {
@@ -128,6 +145,14 @@ final class SessionStore {
             lastAssistantText: nil,
             lastTool: nil
         )
+    }
+
+    func pinnedPreview(for sessionID: String) -> String? {
+        pinnedPreviews[sessionID]
+    }
+
+    func pinPreview(_ path: String?, for sessionID: String) {
+        pinnedPreviews[sessionID] = path
     }
 
     func shutDownLiveSessions() {

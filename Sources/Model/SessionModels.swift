@@ -17,6 +17,7 @@ enum LastTurn: Sendable, Hashable {
 struct ToolUse: Sendable, Hashable {
     let name: String
     let detail: String?
+    var filePath: String? = nil
 }
 
 struct SessionSummary: Identifiable, Hashable, Sendable {
