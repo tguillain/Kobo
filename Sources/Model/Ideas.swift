@@ -10,6 +10,8 @@ struct Idea: Identifiable, Codable, Hashable {
     let createdAt: Date
     /// The session it became, once launched.
     var sessionID: String?
+    /// The request the local AI wrote from it, sent to Claude in place of the bare idea.
+    var preparation: IdeaPreparation?
 
     init(text: String = "", projectPath: String? = nil) {
         id = UUID()

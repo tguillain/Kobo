@@ -13,6 +13,7 @@ struct IdeaNote: View {
     @State private var folderName = ""
     @State private var isCreatingFolder = false
     @State private var folderError: String?
+    @State private var showsPreparation = false
     @FocusState private var isFocused: Bool
 
     private static let paper = Color(hex: 0xF7E27A)
@@ -117,8 +118,10 @@ struct IdeaNote: View {
         if idea.projectPath != nil {
             HStack {
                 Button {
-                    if let id = store.launch(idea) {
-                        openWindow(value: id)
+                    if store.ai.isReady {
+                        showsPreparation = true
+                    } else {
+                        launch()
                     }
                 } label: {
                     Text("Lancer une session →")
@@ -129,8 +132,24 @@ struct IdeaNote: View {
                         .foregroundStyle(Self.paper)
                 }
                 .buttonStyle(.plain)
-                .help("Ouvre une session dans le projet avec cette idée comme première demande")
+                .help(store.ai.isReady
+                      ? "L'IA locale prépare la consigne, puis tu lances la session"
+                      : "Ouvre une session dans le projet avec cette idée comme première demande")
+                .popover(isPresented: $showsPreparation, arrowEdge: .trailing) {
+                    IdeaPreparationView(idea: idea) {
+                        showsPreparation = false
+                        launch()
+                    } onLater: {
+                        showsPreparation = false
+                    }
+                }
                 Spacer()
+                if idea.preparation != nil {
+                    Image(systemName: "sparkle")
+                        .font(.caption)
+                        .foregroundStyle(Self.ink.opacity(0.6))
+                        .help("La consigne pour Claude est prête")
+                }
             }
         } else if isCreatingFolder {
             VStack(alignment: .leading, spacing: 6) {
@@ -189,6 +208,14 @@ struct IdeaNote: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Self.ink)
             }
+        }
+    }
+
+    /// Starts the session from the idea as it is stored now, so a request just written by the AI is the one sent.
+    private func launch() {
+        let current = store.ideas.ideas.first { $0.id == idea.id } ?? idea
+        if let id = store.launch(current) {
+            openWindow(value: id)
         }
     }
 
@@ -277,5 +304,172 @@ struct LooseIdeasColumn: View {
             }
             return true
         } isTargeted: { isTargeted = $0 }
+    }
+}
+
+/// « L'IA locale a préparé ton idée »: the request for Claude, editable, with the files it will likely touch and its size.
+struct IdeaPreparationView: View {
+    @Environment(SessionStore.self) private var store
+    let idea: Idea
+    let onLaunch: () -> Void
+    let onLater: () -> Void
+
+    @State private var prompt = ""
+    @State private var files: [String] = []
+    @State private var size = ""
+    @State private var isThinking = false
+    @State private var failure: String?
+
+    private static let field = Color(hex: 0x252528)
+    private static let lavender = Color(hex: 0xC9C8FF)
+
+    var body: some View {
+        let style = ProjectStyle(projectName: idea.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkle")
+                    .foregroundStyle(Self.lavender)
+                Text(isThinking ? "L'IA locale prépare ton idée…" : "L'IA locale a préparé ton idée")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if isThinking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button {
+                        Task { await prepare() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Refaire la consigne")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                caption("CONSIGNE POUR CLAUDE")
+                TextEditor(text: $prompt)
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 8)
+                    .frame(height: 118)
+                    .background(Self.field, in: .rect(cornerRadius: 12, style: .continuous))
+                    .opacity(isThinking ? 0.5 : 1)
+                    .disabled(isThinking)
+            }
+
+            if !files.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    caption("FICHIERS PROBABLES")
+                    FlowLayout(spacing: 6) {
+                        ForEach(files, id: \.self) { file in
+                            Text(file)
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Self.field, in: .capsule)
+                                .help(file)
+                        }
+                    }
+                }
+            }
+
+            if !size.isEmpty {
+                HStack(spacing: 6) {
+                    Text("Taille estimée :")
+                        .foregroundStyle(Color(hex: 0xC7C7CC))
+                    Text(size)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Self.lavender)
+                }
+                .font(.system(size: 12))
+            }
+
+            if let failure {
+                Text(failure)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Garder pour plus tard") {
+                    save()
+                    onLater()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(hex: 0xC7C7CC))
+                .padding(.horizontal, 6)
+                Button {
+                    save()
+                    onLaunch()
+                } label: {
+                    Text("Lancer une session →")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(style.color, in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .disabled(isThinking || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+            }
+            .font(.system(size: 13))
+        }
+        .padding(18)
+        .frame(width: 380)
+        .task {
+            if let preparation = idea.preparation {
+                apply(preparation)
+            } else {
+                prompt = idea.text
+                await prepare()
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.secondaryText)
+    }
+
+    private func apply(_ preparation: IdeaPreparation) {
+        prompt = preparation.prompt
+        files = preparation.files
+        size = preparation.size
+    }
+
+    private func prepare() async {
+        guard let repositoryPath = idea.projectPath else {
+            return
+        }
+        isThinking = true
+        failure = nil
+        let projectName = URL(fileURLWithPath: repositoryPath).lastPathComponent
+        let rules = ProjectRules(repositoryPath: repositoryPath).read()
+        let journal = ProjectJournal(store: store, repositoryPath: repositoryPath).prompt ?? ""
+        let tracked = await ProjectFiles.list(in: repositoryPath)
+        do {
+            let preparation = try await store.ai.prepare(idea: idea.text, projectName: projectName, rules: rules, journal: journal, files: tracked)
+            apply(preparation)
+            store.ideas.update(idea.id) { $0.preparation = preparation }
+        } catch {
+            failure = "\(error.localizedDescription) Tu peux écrire la consigne toi-même."
+        }
+        isThinking = false
+    }
+
+    private func save() {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            return
+        }
+        store.ideas.update(idea.id) { $0.preparation = IdeaPreparation(prompt: text, files: files, size: size) }
     }
 }

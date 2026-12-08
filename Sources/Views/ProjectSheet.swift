@@ -121,6 +121,104 @@ struct ProjectSheet: View {
 
 // MARK: Journal
 
+/// « Où on en est »: the local AI's summary of the last sessions, or the last session's own words while the AI is missing.
+private struct WhereWeAreCard: View {
+    @Environment(SessionStore.self) private var store
+    let repositoryPath: String
+    let journal: ProjectJournal
+    let accent: Color
+
+    @State private var summary: String?
+    @State private var isThinking = false
+    @State private var failure: String?
+
+    /// Changes whenever a session of the project says something new, so the summary is redone only then.
+    private var key: String {
+        journal.entries.prefix(6).map { "\($0.session.id)@\(Int($0.session.lastActivity.timeIntervalSince1970))" }.joined(separator: ",")
+    }
+
+    var body: some View {
+        let ai = store.ai
+        let fallback = journal.latestReply?.session.lastReply
+
+        if journal.prompt != nil || fallback != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label(ai.isReady ? "Où on en est · résumé de l'IA locale" : "Où on en est · d'après la dernière session", systemImage: "sparkle")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(accent.mix(with: .white, by: 0.45))
+                    Spacer()
+                    if ai.isReady, !isThinking {
+                        Button {
+                            Task { await summarize(force: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Refaire le résumé")
+                    }
+                }
+                if ai.isReady, isThinking, summary == nil {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("L'IA locale relit les dernières sessions…")
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                } else if ai.isReady, let summary {
+                    Text(summary)
+                        .font(.system(size: 15))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .opacity(isThinking ? 0.5 : 1)
+                } else if let fallback {
+                    Text(markdown(fallback))
+                        .font(.system(size: 15))
+                        .lineSpacing(3)
+                        .lineLimit(8)
+                        .textSelection(.enabled)
+                }
+                if let note = failure ?? ai.statusText {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(accent.mix(with: Theme.card, by: 0.8), in: .rect(cornerRadius: 20, style: .continuous))
+            .task(id: "\(key)|\(ai.isReady)") {
+                await summarize(force: false)
+            }
+        }
+    }
+
+    private func summarize(force: Bool) async {
+        let ai = store.ai
+        let key = key
+        if !force, let cached = ai.cachedSummary(of: repositoryPath, key: key) {
+            summary = cached
+            return
+        }
+        guard ai.isReady, let text = journal.prompt else {
+            return
+        }
+        isThinking = true
+        failure = nil
+        do {
+            summary = try await ai.summarize(
+                journal: text,
+                projectName: URL(fileURLWithPath: repositoryPath).lastPathComponent,
+                repositoryPath: repositoryPath,
+                key: key
+            )
+        } catch {
+            failure = error.localizedDescription
+        }
+        isThinking = false
+    }
+}
+
 private struct JournalTab: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
@@ -136,21 +234,7 @@ private struct JournalTab: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let latest = journal.latestReply, let reply = latest.session.lastReply {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Où on en est · d'après la dernière session", systemImage: "sparkle")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(accent.mix(with: .white, by: 0.45))
-                        Text(markdown(reply))
-                            .font(.system(size: 15))
-                            .lineSpacing(3)
-                            .lineLimit(8)
-                            .textSelection(.enabled)
-                    }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(accent.mix(with: Theme.card, by: 0.8), in: .rect(cornerRadius: 20, style: .continuous))
-                }
+                WhereWeAreCard(repositoryPath: repositoryPath, journal: journal, accent: accent)
 
                 HStack {
                     Toggle("Transmettre ce journal aux nouvelles sessions", isOn: shares)

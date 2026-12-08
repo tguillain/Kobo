@@ -15,6 +15,7 @@ final class SessionStore {
     private(set) var live: [String: LiveSession] = [:]
     let ideas = IdeaBoard()
     let layout = ToileLayout()
+    let ai = LocalAI()
 
     var showClaudeDesktopSessions: Bool {
         didSet {
@@ -93,13 +94,13 @@ final class SessionStore {
         return max(project.lastActivity, ideaDate)
     }
 
-    /// Turns an idea into a session of its project, its text as the first message. Returns the new session's id.
+    /// Turns an idea into a session of its project, its text (or the request the AI made of it) as the first message. Returns the new session's id.
     func launch(_ idea: Idea) -> String? {
         guard let projectPath = idea.projectPath else {
             return nil
         }
         let id = newSession(in: projectPath)
-        live[id]?.send(idea.text, resume: false)
+        live[id]?.send(idea.preparation?.prompt ?? idea.text, resume: false)
         ideas.update(idea.id) { $0.sessionID = id }
         return id
     }
