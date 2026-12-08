@@ -64,6 +64,18 @@ private struct SessionContent: View {
         VStack(spacing: 0) {
             header(style: style, state: state)
             Divider()
+            if let worktree = session.worktreeName ?? live?.worktreeName {
+                WorktreePanel(
+                    repositoryPath: session.repositoryPath,
+                    name: worktree,
+                    title: session.title,
+                    sessionID: session.id,
+                    accent: style.color
+                )
+                .padding(.horizontal, 8)
+                .background(Theme.card)
+                Divider()
+            }
             HSplitView {
                 VStack(spacing: 0) {
                     conversation(style: style)

@@ -357,10 +357,36 @@ private struct SessionsTab: View {
     let sessions: [SessionSummary]
     let accent: Color
 
+    @State private var worktrees: [WorktreeStatus] = []
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 VStack(spacing: 8) {
+                    if !worktrees.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("COPIES DE TRAVAIL")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.secondaryText)
+                            ForEach(worktrees) { worktree in
+                                let owner = sessions.first { $0.worktreeName == worktree.name }
+                                WorktreePanel(
+                                    repositoryPath: repositoryPath,
+                                    name: worktree.name,
+                                    title: owner?.title ?? "Copie de travail \(worktree.name)",
+                                    sessionID: owner?.id,
+                                    accent: accent,
+                                    onRemoved: { Task { await loadWorktrees() } }
+                                )
+                                .background(Theme.card.mix(with: .white, by: 0.03), in: .rect(cornerRadius: 16, style: .continuous))
+                            }
+                            Text("SESSIONS")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.top, 10)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     ForEach(sessions) { session in
                         Button {
                             openWindow(value: session.id)
@@ -392,6 +418,11 @@ private struct SessionsTab: View {
                     .foregroundStyle(Theme.secondaryText)
             }
         }
+        .task { await loadWorktrees() }
+    }
+
+    private func loadWorktrees() async {
+        worktrees = await Worktrees.list(in: repositoryPath)
     }
 
     private func row(_ session: SessionSummary) -> some View {
