@@ -13,6 +13,8 @@ final class SessionStore {
     private(set) var now = Date()
     private(set) var hasScanned = false
     private(set) var live: [String: LiveSession] = [:]
+    let ideas = IdeaBoard()
+    let layout = ToileLayout()
 
     var showClaudeDesktopSessions: Bool {
         didSet {
@@ -73,12 +75,33 @@ final class SessionStore {
         sessions.filter { $0.isFromClaudeDesktop && !$0.isScratchWorkspace }.count
     }
 
+    /// Projects on the canvas: those with sessions, and those that only have ideas so far.
     var projects: [ProjectGroup] {
-        Dictionary(grouping: visibleSessions, by: \.repositoryPath)
+        var grouped = Dictionary(grouping: visibleSessions, by: \.repositoryPath)
+        for path in ideas.projectPaths where grouped[path] == nil {
+            grouped[path] = []
+        }
+        return grouped
             .map { path, sessions in
                 ProjectGroup(path: path, sessions: sessions.sorted { $0.lastActivity > $1.lastActivity })
             }
-            .sorted { $0.lastActivity > $1.lastActivity }
+            .sorted { lastActivity(of: $0) > lastActivity(of: $1) }
+    }
+
+    private func lastActivity(of project: ProjectGroup) -> Date {
+        let ideaDate = ideas.pending(in: project.path).map(\.createdAt).max() ?? .distantPast
+        return max(project.lastActivity, ideaDate)
+    }
+
+    /// Turns an idea into a session of its project, its text as the first message. Returns the new session's id.
+    func launch(_ idea: Idea) -> String? {
+        guard let projectPath = idea.projectPath else {
+            return nil
+        }
+        let id = newSession(in: projectPath)
+        live[id]?.send(idea.text, resume: false)
+        ideas.update(idea.id) { $0.sessionID = id }
+        return id
     }
 
     func session(id: String) -> SessionSummary? {

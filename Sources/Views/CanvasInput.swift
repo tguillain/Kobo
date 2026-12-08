@@ -9,6 +9,8 @@ struct CanvasInput: NSViewRepresentable {
     var onPan: (CGSize) -> Void
     /// A zoom factor and the point to keep under the pointer, in the view's top-left coordinates.
     var onZoom: (CGFloat, CGPoint) -> Void
+    /// Off while something is drawn over the surface (a sheet), so its own scrolling keeps working.
+    var isEnabled = true
 
     func makeNSView(context: Context) -> InputView {
         InputView()
@@ -17,6 +19,7 @@ struct CanvasInput: NSViewRepresentable {
     func updateNSView(_ view: InputView, context: Context) {
         view.onPan = onPan
         view.onZoom = onZoom
+        view.isEnabled = isEnabled
     }
 
     static func dismantleNSView(_ view: InputView, coordinator: ()) {
@@ -26,6 +29,7 @@ struct CanvasInput: NSViewRepresentable {
     final class InputView: NSView {
         var onPan: ((CGSize) -> Void)?
         var onZoom: ((CGFloat, CGPoint) -> Void)?
+        var isEnabled = true
         private var monitor: Any?
 
         override var isFlipped: Bool { true }
@@ -56,7 +60,7 @@ struct CanvasInput: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) -> Bool? {
-            guard event.window === window, !isHiddenOrHasHiddenAncestor else {
+            guard isEnabled, event.window === window, !isHiddenOrHasHiddenAncestor else {
                 return nil
             }
             let point = convert(event.locationInWindow, from: nil)
