@@ -99,8 +99,10 @@ struct SessionOutputs: Sendable, Hashable {
     var files: [SessionFile] = []
     var artifacts: [SessionArtifact] = []
 
+    /// Pages and pictures to look at, including those whose folder is gone (a session's temporary folder is
+    /// emptied when it ends): their last kept version still shows them.
     var visualFiles: [SessionFile] {
-        files.filter { $0.kind.isVisual && $0.exists }
+        files.filter { $0.kind.isVisual && !$0.versions.isEmpty }
     }
 }
 

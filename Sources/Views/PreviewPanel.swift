@@ -110,7 +110,7 @@ struct PreviewPanel: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    Text(file.exists ? (file.versions.count > 1 ? "\(file.versions.count) versions" : "") : "supprimé")
+                    Text(file.exists ? (file.versions.count > 1 ? "\(file.versions.count) versions" : "") : file.versions.isEmpty ? "supprimé" : "copie gardée")
                         .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
                 }

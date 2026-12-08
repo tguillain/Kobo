@@ -55,7 +55,9 @@ struct BoardLayout: Identifiable, Hashable {
         var title = folderURL.lastPathComponent
         var items: [BoardItem] = []
 
-        if let canvas = DesignCanvas.read(from: folderURL) {
+        let canvasURL = folderURL.appending(path: "canvas.json")
+        let keptCanvas = touched[canvasURL.path]?.versions.last?.url
+        if let canvas = DesignCanvas.read(from: FileManager.default.fileExists(atPath: canvasURL.path) ? canvasURL : keptCanvas) {
             title = canvas.title ?? title
             for board in canvas.boards {
                 let path = folderURL.appending(path: board.file).path
@@ -140,8 +142,9 @@ private struct DesignCanvas {
     let title: String?
     let boards: [Board]
 
-    static func read(from folder: URL) -> DesignCanvas? {
-        guard let data = try? Data(contentsOf: folder.appending(path: "canvas.json")),
+    /// Reads a canvas.json, from its folder or from the copy Claude Code kept once the folder is gone.
+    static func read(from url: URL?) -> DesignCanvas? {
+        guard let url, let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let boards = object["boards"] as? [String: [String: Any]] else {
             return nil
