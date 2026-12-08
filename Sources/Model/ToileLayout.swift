@@ -1,6 +1,30 @@
 import Foundation
 import Observation
 
+/// The ways « Ranger » can tidy the canvas.
+enum ToileArrangement: String, CaseIterable {
+    case project
+    case state
+    case date
+
+    var title: String {
+        switch self {
+        case .project: "Par projet"
+        case .state: "Par état"
+        case .date: "Par date"
+        }
+    }
+
+    /// The end of « Toile rangée … ».
+    var doneMessage: String {
+        switch self {
+        case .project: "par projet"
+        case .state: "par état"
+        case .date: "par date"
+        }
+    }
+}
+
 /// Where each project sits on the canvas and where the canvas is looked at, kept between launches.
 @Observable
 @MainActor
@@ -10,6 +34,10 @@ final class ToileLayout {
 
     private static let positionsKey = "toilePositions"
     private static let viewportKey = "toileViewport"
+    private static let arrangementKey = "toileArrangement"
+    private static let snapshotKey = "toileBeforeArrangement"
+    /// Width of a tidied column and the space between two.
+    static let tidySlot: Double = 274 + 24
     private static let slotWidth: Double = 380
     private static let gap: Double = 60
 
@@ -20,6 +48,13 @@ final class ToileLayout {
     var scale: CGFloat {
         didSet { saveViewport() }
     }
+
+    /// Set while the canvas is tidied: the groups are drawn compact, in a grid.
+    private(set) var arrangement: ToileArrangement?
+    /// Asked for from the toolbar; the canvas places the groups once they are drawn compact, then clears it.
+    var pendingArrangement: ToileArrangement?
+    /// Where everything was before tidying, to put it back.
+    private var snapshot: (positions: [String: CGPoint], offset: CGSize, scale: CGFloat)?
 
     init() {
         let stored = UserDefaults.standard.dictionary(forKey: Self.positionsKey) as? [String: [Double]] ?? [:]
@@ -32,6 +67,59 @@ final class ToileLayout {
             offset = CGSize(width: 40, height: 40)
             scale = 1
         }
+        arrangement = UserDefaults.standard.string(forKey: Self.arrangementKey).flatMap(ToileArrangement.init(rawValue:))
+        if let stored = UserDefaults.standard.dictionary(forKey: Self.snapshotKey),
+           let places = stored["positions"] as? [String: [Double]],
+           let view = stored["viewport"] as? [Double], view.count == 3 {
+            snapshot = (
+                places.compactMapValues { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil },
+                CGSize(width: view[0], height: view[1]),
+                view[2]
+            )
+        }
+    }
+
+    var canUndoArrangement: Bool {
+        arrangement != nil
+    }
+
+    /// Starts tidying: remembers the free canvas (unless it is already tidied) and asks for compact groups.
+    func requestArrangement(_ arrangement: ToileArrangement) {
+        if self.arrangement == nil {
+            snapshot = (positions, offset, scale)
+        }
+        self.arrangement = arrangement
+        pendingArrangement = arrangement
+        saveArrangement()
+    }
+
+    /// Puts the groups in rows of `perRow`, in `keys` order, each row below the tallest group of the one above.
+    func placeTidy(_ keys: [String], heights: [String: CGFloat], perRow: Int) {
+        let rowGap: Double = 40
+        var top: Double = 0
+        for start in stride(from: 0, to: keys.count, by: max(perRow, 1)) {
+            let row = keys[start..<min(start + perRow, keys.count)]
+            for (column, key) in row.enumerated() {
+                positions[key] = CGPoint(x: Double(column) * Self.tidySlot, y: top)
+            }
+            top += row.map { Double(heights[$0] ?? 300) }.max().map { $0 + rowGap } ?? 0
+        }
+        pendingArrangement = nil
+        save()
+    }
+
+    /// Back to the free canvas as it was before tidying. Nothing was removed, so nothing is lost.
+    func undoArrangement() {
+        if let snapshot {
+            positions.merge(snapshot.positions) { _, old in old }
+            offset = snapshot.offset
+            scale = snapshot.scale
+        }
+        snapshot = nil
+        arrangement = nil
+        pendingArrangement = nil
+        save()
+        saveArrangement()
     }
 
     /// The place of a group, or where it will go if it has none yet.
@@ -61,12 +149,17 @@ final class ToileLayout {
         save()
     }
 
-    /// Puts the groups back in one row, in the given order.
-    func arrange(_ keys: [String]) {
-        for (index, key) in keys.enumerated() {
-            positions[key] = CGPoint(x: Double(index) * (Self.slotWidth + Self.gap), y: 0)
+    private func saveArrangement() {
+        let defaults = UserDefaults.standard
+        defaults.set(arrangement?.rawValue, forKey: Self.arrangementKey)
+        if let snapshot {
+            defaults.set([
+                "positions": snapshot.positions.mapValues { [$0.x, $0.y] },
+                "viewport": [snapshot.offset.width, snapshot.offset.height, snapshot.scale],
+            ] as [String: Any], forKey: Self.snapshotKey)
+        } else {
+            defaults.removeObject(forKey: Self.snapshotKey)
         }
-        save()
     }
 
     private func save() {

@@ -6,6 +6,8 @@ struct IdeaNote: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let idea: Idea
+    /// The flat note of the tidied canvas: just the words.
+    var isCompact = false
 
     @State private var draft = ""
     @State private var folderName = ""
@@ -20,6 +22,8 @@ struct IdeaNote: View {
     /// A sticky note with its bottom-right corner curling a little.
     private static let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6, bottomTrailingRadius: 20, topTrailingRadius: 6, style: .continuous)
 
+    private static let flatShape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6, bottomTrailingRadius: 16, topTrailingRadius: 6, style: .continuous)
+
     private var isEditing: Bool {
         store.ideas.editingID == idea.id
     }
@@ -30,9 +34,11 @@ struct IdeaNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("IDÉE · \((projectName ?? "en vrac").uppercased())")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Self.ink)
+            if !isCompact || isEditing {
+                Text("IDÉE · \((projectName ?? "en vrac").uppercased())")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Self.ink)
+            }
 
             if isEditing {
                 TextField("Une idée…", text: $draft, axis: .vertical)
@@ -48,19 +54,21 @@ struct IdeaNote: View {
                     .foregroundStyle(Self.ink.opacity(0.6))
             } else {
                 Text(idea.text)
-                    .font(Theme.rounded(16))
+                    .font(Theme.rounded(isCompact ? 14 : 16))
                     .lineSpacing(2)
                     .foregroundStyle(Self.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .onTapGesture(count: 2, perform: edit)
-                actions
+                if !isCompact {
+                    actions
+                }
             }
         }
-        .padding(16)
+        .padding(isCompact ? 12 : 16)
         .frame(width: 250, alignment: .leading)
-        .background(idea.projectPath == nil ? Self.loosePaper : Self.paper, in: Self.shape)
-        .rotationEffect(.degrees(-2))
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 10)
+        .background(idea.projectPath == nil ? Self.loosePaper : Self.paper, in: isCompact ? Self.flatShape : Self.shape)
+        .rotationEffect(.degrees(isCompact ? 0 : -2))
+        .shadow(color: .black.opacity(isCompact ? 0 : 0.35), radius: 12, y: 10)
         .draggable(idea.id.uuidString) {
             Text(idea.text)
                 .font(Theme.rounded(15))
@@ -230,11 +238,24 @@ struct LooseIdeasColumn: View {
     @State private var isTargeted = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("En vrac")
-                .font(Theme.rounded(22, weight: .heavy))
-                .padding(.bottom, 4)
-                .contentShape(.rect)
+        let isTidy = store.layout.arrangement != nil
+        VStack(alignment: .leading, spacing: isTidy ? 12 : 14) {
+            HStack(spacing: 10) {
+                if isTidy {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color(hex: 0x2C2C30))
+                        .frame(width: 36, height: 36)
+                        .overlay {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color(hex: 0xC7C7CC))
+                        }
+                }
+                Text("En vrac")
+                    .font(Theme.rounded(isTidy ? 17 : 22, weight: .heavy))
+            }
+            .padding(.bottom, isTidy ? 0 : 4)
+            .contentShape(.rect)
                 .gesture(
                     DragGesture(minimumDistance: 3, coordinateSpace: .global)
                         .onChanged { onMove($0.translation, false) }
@@ -242,10 +263,10 @@ struct LooseIdeasColumn: View {
                 )
                 .help("Glisser pour déplacer")
             ForEach(store.ideas.pending(in: nil)) { idea in
-                IdeaNote(idea: idea)
+                IdeaNote(idea: idea, isCompact: isTidy)
             }
         }
-        .frame(width: 280, alignment: .leading)
+        .frame(width: isTidy ? 250 : 280, alignment: .leading)
         .padding(10)
         .background(isTargeted ? Color.white.opacity(0.05) : .clear, in: .rect(cornerRadius: 16))
         .dropDestination(for: String.self) { items, _ in

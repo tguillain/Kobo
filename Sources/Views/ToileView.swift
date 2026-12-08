@@ -5,6 +5,8 @@ struct ToileView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var openedProject: String?
     @State private var openedTab: ProjectSheetTab = .journal
+    @State private var toast: ToileArrangement?
+    @State private var toastTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var store = store
@@ -63,45 +65,149 @@ struct ToileView: View {
             }
             .opacity(openedProject == nil ? 1 : 0)
         }
+        .overlay(alignment: .bottom) {
+            if let toast, openedProject == nil {
+                ArrangementToast(arrangement: toast, onUndo: undoArrangement)
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .background {
+            if store.layout.canUndoArrangement && store.ideas.editingID == nil && openedProject == nil {
+                Button("Annuler le rangement", action: undoArrangement)
+                    .keyboardShortcut("z", modifiers: .command)
+                    .hidden()
+            }
+        }
+        .onChange(of: store.layout.pendingArrangement) {
+            guard let arrangement = store.layout.pendingArrangement else {
+                return
+            }
+            withAnimation(.snappy) {
+                toast = arrangement
+            }
+            toastTask?.cancel()
+            toastTask = Task {
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled {
+                    withAnimation(.snappy) {
+                        toast = nil
+                    }
+                }
+            }
+        }
         .ignoresSafeArea()
     }
 }
 
 /// The floating bar at the top of the canvas, as in the mockup: one filled action and its lighter neighbours.
 private struct ToileToolbar: View {
+    @Environment(SessionStore.self) private var store
     let onNewSession: () -> Void
     let onNewIdea: () -> Void
 
     var body: some View {
+        let layout = store.layout
+        let isTidy = layout.arrangement != nil
+
         HStack(spacing: 4) {
-            Button(action: onNewSession) {
-                Text("+ Session")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.canvas)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color(hex: 0xECECEC), in: .capsule)
+            if isTidy {
+                Button {
+                    withAnimation(.spring(duration: 0.5, bounce: 0.1)) {
+                        layout.undoArrangement()
+                    }
+                } label: {
+                    pill("← Toile", isFilled: false)
+                }
+                .help("Remettre la toile comme avant le rangement")
+            } else {
+                Button(action: onNewSession) {
+                    pill("+ Session", isFilled: true)
+                }
+                .help("Lancer une session Claude dans un dossier")
             }
-            .help("Lancer une session Claude dans un dossier")
             Button(action: onNewIdea) {
-                Text("+ Idée")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: 0xC7C7CC))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .contentShape(.capsule)
+                pill("+ Idée", isFilled: false)
             }
             .help("Noter une idée sur la toile (⌘I)")
             .keyboardShortcut("i", modifiers: .command)
+
+            Menu {
+                ForEach(ToileArrangement.allCases, id: \.self) { arrangement in
+                    Toggle(arrangement.title, isOn: Binding(
+                        get: { layout.arrangement == arrangement },
+                        set: { _ in layout.requestArrangement(arrangement) }
+                    ))
+                }
+                Divider()
+                Button("Annuler le rangement") {
+                    withAnimation(.spring(duration: 0.5, bounce: 0.1)) {
+                        layout.undoArrangement()
+                    }
+                }
+                .disabled(!layout.canUndoArrangement)
+            } label: {
+                pill(isTidy ? "Ranger ▾" : "Ranger", isFilled: isTidy)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Ranger la toile par projet, par état ou par date")
         }
         .buttonStyle(.plain)
         .padding(5)
         .background(Theme.floating, in: .capsule)
         .shadow(color: .black.opacity(0.4), radius: 10, y: 6)
     }
+
+    private func pill(_ title: String, isFilled: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: isFilled ? .semibold : .regular))
+            .foregroundStyle(isFilled ? Theme.canvas : Color(hex: 0xC7C7CC))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(isFilled ? Color(hex: 0xECECEC) : .clear, in: .capsule)
+            .contentShape(.capsule)
+    }
+}
+
+/// Said once the canvas is tidied, with the way back.
+private struct ArrangementToast: View {
+    let arrangement: ToileArrangement
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            (Text("Toile rangée \(arrangement.doneMessage).").bold() + Text(" Rien n'a été supprimé."))
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.canvas)
+            Button(action: onUndo) {
+                Text("Annuler ⌘Z")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0xECECEC))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Theme.canvas, in: .capsule)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 18)
+        .padding([.trailing, .vertical], 10)
+        .background(Color(hex: 0xECECEC), in: .capsule)
+        .shadow(color: .black.opacity(0.5), radius: 15, y: 10)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 extension ToileView {
+    private func undoArrangement() {
+        toastTask?.cancel()
+        withAnimation(.spring(duration: 0.5, bounce: 0.1)) {
+            toast = nil
+            store.layout.undoArrangement()
+        }
+    }
+
     private func chooseFolderForNewSession() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -220,6 +326,16 @@ private struct ToileSurface: View {
             .onChange(of: groupSizes) { setOffset(layout.offset) }
         }
         .onAppear { layout.placeNewGroups(keys) }
+        .onChange(of: layout.pendingArrangement) {
+            guard let arrangement = layout.pendingArrangement else {
+                return
+            }
+            Task {
+                // Let the groups be drawn compact first, so their heights are the tidy ones.
+                try? await Task.sleep(for: .milliseconds(120))
+                placeTidy(arrangement)
+            }
+        }
         .onChange(of: keys) { layout.placeNewGroups(keys) }
     }
 
@@ -235,6 +351,42 @@ private struct ToileSurface: View {
                 panStart = nil
                 NSCursor.arrow.set()
             }
+    }
+
+    /// Lines the groups up in rows that fit the window, in the order asked for, and shows them from the top.
+    private func placeTidy(_ arrangement: ToileArrangement) {
+        let layout = store.layout
+        let perRow = max(1, Int((viewportSize.width - 112 + 24) / ToileLayout.tidySlot))
+        withAnimation(.spring(duration: 0.5, bounce: 0.1)) {
+            layout.placeTidy(order(by: arrangement), heights: groupSizes.mapValues(\.height), perRow: perRow)
+            layout.scale = 1
+            layout.offset = CGSize(width: 56, height: 96)
+        }
+    }
+
+    private func order(by arrangement: ToileArrangement) -> [String] {
+        let projects = store.projects
+        func activity(_ project: ProjectGroup) -> Date {
+            let ideas = store.ideas.pending(in: project.path).map(\.createdAt).max() ?? .distantPast
+            return max(project.lastActivity, ideas)
+        }
+        func urgency(_ project: ProjectGroup) -> Int {
+            let states = project.sessions.map { store.state(of: $0) }
+            return states.contains(.waiting) ? 0 : states.contains(.working) ? 1 : 2
+        }
+        let sorted: [ProjectGroup] = switch arrangement {
+        case .project:
+            projects.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .state:
+            projects.sorted { (urgency($0), activity($1)) < (urgency($1), activity($0)) }
+        case .date:
+            projects.sorted { activity($0) > activity($1) }
+        }
+        var keys = sorted.map(\.path)
+        if !store.ideas.pending(in: nil).isEmpty {
+            keys.append(ToileLayout.looseIdeasKey)
+        }
+        return keys
     }
 
     /// Moves a whole group by a drag on its header; the translation is in screen points, so it is divided by the zoom.
@@ -377,8 +529,75 @@ private struct ProjectColumn: View {
         let visibleSleeping = showsAllSleeping ? sleeping : Array(sleeping.prefix(Self.collapsedSleepingCount))
         let ideas = store.ideas.pending(in: project.path)
 
+        Group {
+            if store.layout.arrangement != nil {
+                tidy(style: style, sleeping: sleeping, ideas: ideas)
+            } else {
+                free(style: style, active: active, sleeping: sleeping, visibleSleeping: visibleSleeping, ideas: ideas)
+            }
+        }
+        .padding(12)
+        .background(isDropTarget ? style.color.opacity(0.12) : .clear, in: .rect(cornerRadius: 20, style: .continuous))
+        .dropDestination(for: String.self) { items, _ in
+            for item in items {
+                if let id = UUID(uuidString: item) {
+                    store.ideas.move(id, to: project.path)
+                }
+            }
+            return true
+        } isTargeted: { isDropTarget = $0 }
+        .contextMenu {
+            Button("Nouvelle idée dans \(project.name)") {
+                _ = store.ideas.add(in: project.path)
+            }
+            Button("Nouvelle session dans \(project.name)") {
+                openWindow(value: store.newSession(in: project.path))
+            }
+        }
+    }
+
+    /// The tidied column of « Ranger »: compact cards sorted under small headings, the sleeping ones in a pile.
+    private func tidy(style: ProjectStyle, sleeping: [SessionSummary], ideas: [Idea]) -> some View {
+        let tint = style.color.mix(with: .white, by: 0.55)
+        let waiting = project.sessions.filter { store.state(of: $0) == .waiting }
+        let working = project.sessions.filter { store.state(of: $0) == .working }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            header(style: style, tileSize: 36, fontSize: 17)
+            if !waiting.isEmpty {
+                sectionTitle("T'ATTEND", color: tint)
+                ForEach(waiting) { SessionCard(session: $0, isCompact: true) }
+            }
+            if !working.isEmpty {
+                sectionTitle("TRAVAILLE", color: tint)
+                ForEach(working) { SessionCard(session: $0, isCompact: true) }
+            }
+            if !ideas.isEmpty {
+                sectionTitle("IDÉES", color: Theme.secondaryText)
+                ForEach(ideas) { IdeaNote(idea: $0, isCompact: true) }
+            }
+            if !sleeping.isEmpty {
+                sectionTitle(sleeping.count == 1 ? "QUI DORT" : "QUI DORMENT", color: Theme.secondaryText)
+                if sleeping.count == 1 {
+                    SessionCard(session: sleeping[0], isCompact: true)
+                } else {
+                    SleepingPile(sessions: sleeping)
+                }
+            }
+        }
+        .frame(width: 250, alignment: .leading)
+    }
+
+    private func sectionTitle(_ title: String, color: Color) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.top, 4)
+    }
+
+    private func free(style: ProjectStyle, active: [SessionSummary], sleeping: [SessionSummary], visibleSleeping: [SessionSummary], ideas: [Idea]) -> some View {
         VStack(alignment: .leading, spacing: 40) {
-            header(style: style)
+            header(style: style, tileSize: 44, fontSize: 18)
                 .padding(.bottom, 26)
 
             ForEach(active) { session in
@@ -410,32 +629,14 @@ private struct ProjectColumn: View {
         .backgroundPreferenceValue(HangingFrames.self) { frames in
             links(to: frames, color: style.color)
         }
-        .padding(12)
-        .background(isDropTarget ? style.color.opacity(0.12) : .clear, in: .rect(cornerRadius: 20, style: .continuous))
-        .dropDestination(for: String.self) { items, _ in
-            for item in items {
-                if let id = UUID(uuidString: item) {
-                    store.ideas.move(id, to: project.path)
-                }
-            }
-            return true
-        } isTargeted: { isDropTarget = $0 }
-        .contextMenu {
-            Button("Nouvelle idée dans \(project.name)") {
-                _ = store.ideas.add(in: project.path)
-            }
-            Button("Nouvelle session dans \(project.name)") {
-                openWindow(value: store.newSession(in: project.path))
-            }
-        }
     }
 
-    private func header(style: ProjectStyle) -> some View {
+    private func header(style: ProjectStyle, tileSize: CGFloat, fontSize: CGFloat) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                ProjectTile(name: project.name, size: 44)
+                ProjectTile(name: project.name, size: tileSize)
                 Text(project.name)
-                    .font(Theme.rounded(18, weight: .heavy))
+                    .font(Theme.rounded(fontSize, weight: .heavy))
                     .lineLimit(1)
             }
             .contentShape(.rect)
@@ -498,13 +699,16 @@ private struct SessionCard: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let session: SessionSummary
+    /// The small card of the tidied canvas.
+    var isCompact = false
 
     @State private var isHovered = false
 
     var body: some View {
         let state = store.state(of: session)
         let style = ProjectStyle(projectName: session.projectName)
-        let isAwake = state != .sleeping
+        let isAwake = state != .sleeping && !isCompact
+        let radius: CGFloat = isCompact ? 18 : 20
 
         Button {
             openWindow(value: session.id)
@@ -530,17 +734,18 @@ private struct SessionCard: View {
                     MockupThumbnail(file: mockup)
                 }
             }
-            .padding(isAwake ? 16 : 14)
-            .frame(width: isAwake ? 320 : 280, alignment: .leading)
-            .background(background(for: state, color: style.color), in: .rect(cornerRadius: 20, style: .continuous))
+            .padding(isAwake ? 16 : isCompact ? 12 : 14)
+            .frame(width: isCompact ? nil : isAwake ? 320 : 280, alignment: .leading)
+            .frame(maxWidth: isCompact ? .infinity : nil, alignment: .leading)
+            .background(background(for: state, color: style.color), in: .rect(cornerRadius: radius, style: .continuous))
             .overlay {
                 if state == .waiting {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .strokeBorder(style.color, lineWidth: 2)
                 }
             }
-            .shadow(color: state == .waiting ? style.color.opacity(0.25) : .clear, radius: 20, y: 14)
-            .contentShape(.rect(cornerRadius: 20))
+            .shadow(color: state == .waiting && !isCompact ? style.color.opacity(0.25) : .clear, radius: 20, y: 14)
+            .contentShape(.rect(cornerRadius: radius))
             .offset(y: isHovered ? -3 : 0)
         }
         .buttonStyle(.plain)
@@ -556,6 +761,12 @@ private struct SessionCard: View {
     private func details(state: SessionState, color: Color) -> some View {
         let tint = color.mix(with: .white, by: 0.55)
         switch state {
+        case .waiting where isCompact:
+            Text(question ?? "T'attend")
+                .font(.system(size: 12))
+                .foregroundStyle(tint)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
         case .waiting:
             if let question {
                 Text(question)
@@ -580,7 +791,7 @@ private struct SessionCard: View {
             .font(.system(size: 12))
             .foregroundStyle(tint)
         case .sleeping:
-            Text("Fait sa sieste · \(Self.when(session.lastActivity))")
+            Text(isCompact ? Self.when(session.lastActivity) : "Fait sa sieste · \(Self.when(session.lastActivity))")
                 .font(.system(size: 12))
                 .foregroundStyle(Color(hex: 0x8E8E93))
         }
@@ -646,6 +857,62 @@ private struct SessionCard: View {
         case .waiting: color.mix(with: Theme.card, by: 0.86)
         case .working: color.mix(with: Theme.card, by: 0.9)
         case .sleeping: Theme.card
+        }
+    }
+}
+
+/// The sleeping sessions of a tidied project, stacked like a deck until opened.
+private struct SleepingPile: View {
+    let sessions: [SessionSummary]
+    @State private var isOpen = false
+
+    var body: some View {
+        if isOpen {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(sessions) { SessionCard(session: $0, isCompact: true) }
+                Button("Replier") {
+                    withAnimation(.snappy) { isOpen = false }
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.leading, 12)
+            }
+        } else {
+            Button {
+                withAnimation(.snappy) { isOpen = true }
+            } label: {
+                HStack(spacing: 10) {
+                    Text("\(sessions.count) sessions")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("\(sessions[0].title)…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .padding(12)
+                .background(Color(hex: 0x242427), in: .rect(cornerRadius: 16, style: .continuous))
+                .background {
+                    ZStack {
+                        if sessions.count > 2 {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(hex: 0x1A1A1D))
+                                .offset(x: 10, y: 12)
+                        }
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color(hex: 0x1F1F22))
+                            .offset(x: 5, y: 6)
+                    }
+                }
+                .padding(.bottom, 12)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Montrer les sessions qui dorment")
         }
     }
 }
