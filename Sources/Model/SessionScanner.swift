@@ -67,6 +67,9 @@ struct SummaryAccumulator: Sendable {
     private var lastTurn: LastTurn = .none
     private var lastAssistantText: String?
     private var lastTool: ToolUse?
+    private var changedFiles: [String] = []
+    private static let replyLimit = 1200
+    private static let fileLimit = 8
 
     mutating func add(_ entry: TranscriptEntry) {
         switch entry {
@@ -91,6 +94,13 @@ struct SummaryAccumulator: Sendable {
             if let tool = line.tools.last {
                 lastTool = tool
             }
+            for path in line.tools.compactMap(\.filePath) {
+                changedFiles.removeAll { $0 == path }
+                changedFiles.append(path)
+            }
+            if changedFiles.count > Self.fileLimit {
+                changedFiles.removeFirst(changedFiles.count - Self.fileLimit)
+            }
             if line.stopReason == "end_turn" || line.stopReason == "stop_sequence" {
                 lastTurn = .assistantFinished
             } else if !line.tools.isEmpty {
@@ -113,7 +123,9 @@ struct SummaryAccumulator: Sendable {
             entrypoint: entrypoint,
             gitBranch: gitBranch,
             lastAssistantText: lastAssistantText.map(Self.firstLine),
-            lastTool: lastTool
+            lastTool: lastTool,
+            lastReply: lastAssistantText.map(Self.reply),
+            changedFiles: changedFiles
         )
     }
 
@@ -126,6 +138,11 @@ struct SummaryAccumulator: Sendable {
             return line.count > 60 ? String(line.prefix(59)) + "…" : line
         }
         return "Session sans titre"
+    }
+
+    private static func reply(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > replyLimit ? String(trimmed.prefix(replyLimit - 1)) + "…" : trimmed
     }
 
     private static func firstLine(_ text: String) -> String {

@@ -31,12 +31,34 @@ struct SessionSummary: Identifiable, Hashable, Sendable {
     let gitBranch: String?
     let lastAssistantText: String?
     let lastTool: ToolUse?
+    /// Claude's last message in full (trimmed to a few paragraphs), used as the session's entry in the project journal.
+    var lastReply: String? = nil
+    /// Files the session wrote, most recent last.
+    var changedFiles: [String] = []
+
+    private static let worktreeMarker = "/.claude/worktrees/"
+
+    /// The repository a session belongs to, even when it runs in one of the worktrees Claude Code creates inside it.
+    var repositoryPath: String {
+        guard let range = projectPath.range(of: Self.worktreeMarker) else {
+            return projectPath
+        }
+        return String(projectPath[..<range.lowerBound])
+    }
+
+    /// The name of the worktree the session runs in, if any.
+    var worktreeName: String? {
+        guard let range = projectPath.range(of: Self.worktreeMarker) else {
+            return nil
+        }
+        return projectPath[range.upperBound...].split(separator: "/").first.map(String.init)
+    }
 
     private static let workingWindow: TimeInterval = 90
     private static let waitingWindow: TimeInterval = 20 * 60
 
     var projectName: String {
-        URL(fileURLWithPath: projectPath).lastPathComponent
+        URL(fileURLWithPath: repositoryPath).lastPathComponent
     }
 
     var isFromClaudeDesktop: Bool {

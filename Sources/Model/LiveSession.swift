@@ -30,6 +30,10 @@ struct PermissionRequest: Identifiable, @unchecked Sendable {
 final class LiveSession {
     let sessionID: String
     let projectPath: String
+    /// For a new session: run it in its own Git worktree with this name.
+    var worktreeName: String?
+    /// For a new session: text added to Claude's system prompt, the project journal.
+    var appendedPrompt: String?
 
     private(set) var isRunning = false
     private(set) var isBusy = false
@@ -123,6 +127,14 @@ final class LiveSession {
             "--permission-prompt-tool", "stdio",
             resume ? "--resume" : "--session-id", sessionID,
         ]
+        if !resume {
+            if let worktreeName {
+                process.arguments? += ["--worktree", worktreeName]
+            }
+            if let appendedPrompt, !appendedPrompt.isEmpty {
+                process.arguments? += ["--append-system-prompt", appendedPrompt]
+            }
+        }
 
         var environment = ProcessInfo.processInfo.environment
         let localBin = Self.claudeExecutable.deletingLastPathComponent().path

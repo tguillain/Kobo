@@ -74,7 +74,7 @@ final class SessionStore {
     }
 
     var projects: [ProjectGroup] {
-        Dictionary(grouping: visibleSessions, by: \.projectPath)
+        Dictionary(grouping: visibleSessions, by: \.repositoryPath)
             .map { path, sessions in
                 ProjectGroup(path: path, sessions: sessions.sorted { $0.lastActivity > $1.lastActivity })
             }
@@ -111,11 +111,62 @@ final class SessionStore {
     }
 
     /// Prepares a brand-new session in `projectPath` and returns its id; its window opens before its file exists.
+    /// When another session of the project is running, the new one gets its own Git worktree so they don't edit the same files;
+    /// when the project shares its journal, the journal goes into the new session's system prompt.
     func newSession(in projectPath: String) -> String {
         let id = UUID().uuidString.lowercased()
         pendingNewSessions[id] = projectPath
-        _ = liveSession(for: id, projectPath: projectPath)
+        let session = liveSession(for: id, projectPath: projectPath)
+        if needsWorktree(in: projectPath) {
+            session.worktreeName = "kobo-" + id.prefix(6)
+        }
+        if sharesJournal(of: projectPath) {
+            session.appendedPrompt = ProjectJournal(store: self, repositoryPath: projectPath).prompt
+        }
         return id
+    }
+
+    /// Another session of this repository is running in Kōbō, and the folder is a Git repository.
+    func needsWorktree(in projectPath: String) -> Bool {
+        let isRepository = FileManager.default.fileExists(atPath: URL(fileURLWithPath: projectPath).appending(path: ".git").path)
+        let othersRunning = live.values.contains { other in
+            other.isRunning && (session(id: other.sessionID)?.repositoryPath ?? other.projectPath) == projectPath
+        }
+        return isRepository && othersRunning
+    }
+
+    // MARK: Projects
+
+    /// A project page asked for by a link; the canvas opens it and clears it.
+    var requestedProject: String?
+    var requestedProjectTab: ProjectSheetTab?
+
+    private static let journalOptOutKey = "journalOptOut"
+
+    /// Projects whose journal is not passed to new sessions; sharing is on by default.
+    private(set) var journalOptOut: Set<String> = Set(UserDefaults.standard.stringArray(forKey: SessionStore.journalOptOutKey) ?? []) {
+        didSet {
+            UserDefaults.standard.set(Array(journalOptOut), forKey: Self.journalOptOutKey)
+        }
+    }
+
+    func sharesJournal(of repositoryPath: String) -> Bool {
+        !journalOptOut.contains(repositoryPath)
+    }
+
+    func setSharesJournal(_ shares: Bool, of repositoryPath: String) {
+        if shares {
+            journalOptOut.remove(repositoryPath)
+        } else {
+            journalOptOut.insert(repositoryPath)
+        }
+    }
+
+    /// Every session of a repository, worktrees included, most recent first, Claude Desktop ones too.
+    func sessions(ofRepository repositoryPath: String) -> [SessionSummary] {
+        sessions
+            .filter { $0.repositoryPath == repositoryPath && !$0.isScratchWorkspace }
+            .sorted { $0.lastActivity > $1.lastActivity }
     }
 
     private(set) var pendingNewSessions: [String: String] = [:]

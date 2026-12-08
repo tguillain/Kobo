@@ -14,7 +14,7 @@ struct KoboApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutDownLiveSessions()
                 }
-                .modifier(SessionLinkHandler())
+                .modifier(SessionLinkHandler(store: store))
         }
         .defaultSize(width: 1280, height: 820)
         .handlesExternalEvents(matching: ["*"])
@@ -44,9 +44,10 @@ struct KoboApp: App {
 }
 
 /// Opens `kobo://session/<id>` in that session's window (the link Island uses from the notch),
-/// and `kobo://board/<id>?folder=<path>` in a board window.
+/// `kobo://board/<id>?folder=<path>` in a board window, and `kobo://project?path=<path>` as a project page on the canvas.
 private struct SessionLinkHandler: ViewModifier {
     @Environment(\.openWindow) private var openWindow
+    let store: SessionStore
 
     func body(content: Content) -> some View {
         content.onOpenURL { url in
@@ -57,6 +58,13 @@ private struct SessionLinkHandler: ViewModifier {
                let folder = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "folder" })?.value,
                !url.lastPathComponent.isEmpty {
                 openWindow(value: BoardReference(sessionID: url.lastPathComponent, folder: folder))
+                return
+            }
+            if url.host() == "project",
+               let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value {
+                store.requestedProjectTab = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first(where: { $0.name == "tab" })?.value.flatMap(ProjectSheetTab.init(rawValue:))
+                store.requestedProject = path
                 return
             }
             guard url.host() == "session" else {

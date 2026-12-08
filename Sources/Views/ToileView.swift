@@ -3,6 +3,8 @@ import SwiftUI
 struct ToileView: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @State private var openedProject: String?
+    @State private var openedTab: ProjectSheetTab = .journal
 
     var body: some View {
         @Bindable var store = store
@@ -19,10 +21,34 @@ struct ToileView: View {
                 ScrollView([.horizontal, .vertical]) {
                     HStack(alignment: .top, spacing: 32) {
                         ForEach(store.projects) { project in
-                            ProjectColumn(project: project)
+                            ProjectColumn(project: project) {
+                                openedTab = .journal
+                                withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                                    openedProject = project.path
+                                }
+                            }
                         }
                     }
                     .padding(40)
+                }
+            }
+        }
+        .overlay {
+            if let openedProject {
+                ProjectSheetOverlay(repositoryPath: openedProject, initialTab: openedTab) {
+                    withAnimation(.snappy) {
+                        self.openedProject = nil
+                    }
+                }
+                .id("\(openedProject)|\(openedTab.rawValue)")
+            }
+        }
+        .onChange(of: store.requestedProject) {
+            if let path = store.requestedProject {
+                store.requestedProject = nil
+                openedTab = store.requestedProjectTab ?? .journal
+                withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                    openedProject = path
                 }
             }
         }
@@ -100,6 +126,7 @@ private struct ProjectColumn: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let project: ProjectGroup
+    let onOpen: () -> Void
 
     @State private var showsAllSleeping = false
     private static let collapsedSleepingCount = 3
@@ -113,6 +140,8 @@ private struct ProjectColumn: View {
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
+                Button(action: onOpen) {
+                    HStack(spacing: 10) {
                 ProjectTile(name: project.name, size: 40)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(project.name)
@@ -123,6 +152,11 @@ private struct ProjectColumn: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Ouvrir la fiche du projet")
                 Spacer(minLength: 0)
                 Button {
                     openWindow(value: store.newSession(in: project.path))
@@ -284,6 +318,56 @@ private struct MockupThumbnail: View {
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
+        }
+    }
+}
+
+/// The project page sliding over the canvas, linked to the project's icon on the left.
+private struct ProjectSheetOverlay: View {
+    let repositoryPath: String
+    let initialTab: ProjectSheetTab
+    let onClose: () -> Void
+
+    @State private var isShown = false
+
+    var body: some View {
+        let name = URL(fileURLWithPath: repositoryPath).lastPathComponent
+        let style = ProjectStyle(projectName: name)
+
+        ZStack(alignment: .topLeading) {
+            Theme.canvas.opacity(isShown ? 0.94 : 0)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onClose)
+
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 10) {
+                    ProjectTile(name: name, size: 96)
+                        .shadow(color: style.color.opacity(0.5), radius: 18)
+                    Text(name)
+                        .font(Theme.rounded(17, weight: .heavy))
+                }
+                .frame(width: 170)
+                .padding(.top, 40)
+                .onTapGesture(perform: onClose)
+
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: 88))
+                    path.addLine(to: CGPoint(x: 70, y: 88))
+                }
+                .stroke(style.color, style: StrokeStyle(lineWidth: 2.5, dash: [6, 6]))
+                .frame(width: 70, height: 100)
+
+                ProjectSheet(repositoryPath: repositoryPath, initialTab: initialTab, onClose: onClose)
+                    .offset(x: isShown ? 0 : 60)
+                    .opacity(isShown ? 1 : 0)
+            }
+            .padding(.leading, 24)
+            .padding([.top, .trailing, .bottom], 28)
+        }
+        .onAppear {
+            withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
+                isShown = true
+            }
         }
     }
 }
