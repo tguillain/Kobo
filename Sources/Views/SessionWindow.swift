@@ -52,6 +52,7 @@ private struct SessionContent: View {
     @State private var previewTab: PreviewTab = .preview
     @State private var previewPath: String?
     @State private var previewVersion: Int?
+    @State private var dismissedNextStep: Int?
 
     private var live: LiveSession? {
         store.live[session.id]
@@ -184,7 +185,15 @@ private struct SessionContent: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(transcript.items) { item in
-                        ChatItemView(item: item, accent: style.color, onShowFile: showFile)
+                        if case .nextStep = item.kind {
+                        } else {
+                            ChatItemView(item: item, accent: style.color, onShowFile: showFile)
+                        }
+                    }
+                    if live?.isBusy != true, let (id, step) = pendingNextStep(in: transcript.items), id != dismissedNextStep {
+                        NextStepBox(step: step, accent: style.color, onChoose: reply) {
+                            withAnimation(.snappy) { dismissedNextStep = id }
+                        }
                     }
                     if transcript.items.isEmpty, live?.isBusy != true {
                         Text("Écris ta première demande pour \(session.projectName).")
@@ -279,9 +288,31 @@ private struct SessionContent: View {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
         }
+        reply(text)
+        draft = ""
+    }
+
+    private func reply(_ text: String) {
+        guard live?.isBusy != true else {
+            return
+        }
         let resume = store.session(id: session.id) != nil
         store.liveSession(for: session.id, projectPath: session.projectPath).send(text, resume: resume)
-        draft = ""
+    }
+
+    /// The box Claude left at the end of its last turn, as long as nobody has answered since.
+    private func pendingNextStep(in items: [ChatItem]) -> (Int, NextStep)? {
+        for item in items.reversed() {
+            switch item.kind {
+            case .nextStep(let step):
+                return (item.id, step)
+            case .user:
+                return nil
+            default:
+                continue
+            }
+        }
+        return nil
     }
 
     private func stateLabel(_ state: SessionState) -> String {
@@ -293,6 +324,64 @@ private struct SessionContent: View {
     }
 }
 
+/// « Prochaine étape »: what Claude says is now true, and the decision it leaves to the user with replies to send in one click.
+private struct NextStepBox: View {
+    let step: NextStep
+    let accent: Color
+    let onChoose: (String) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Text(step.recap)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 22, height: 22)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Masquer")
+            }
+            if let question = step.question {
+                Text(question)
+                    .fontWeight(.medium)
+            }
+            if !step.choices.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(step.choices.enumerated()), id: \.offset) { index, choice in
+                        Button {
+                            onChoose(choice)
+                        } label: {
+                            Text(choice)
+                                .font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(index == 0 ? Color(hex: 0xECECEC) : Theme.raised, in: .rect(cornerRadius: 9, style: .continuous))
+                                .foregroundStyle(index == 0 ? Theme.canvas : .white)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Répondre « \(choice) » à Claude")
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.07))
+        }
+        .padding(.top, 4)
+    }
+}
+
 private struct ChatItemView: View {
     let item: ChatItem
     let accent: Color
@@ -300,6 +389,8 @@ private struct ChatItemView: View {
 
     var body: some View {
         switch item.kind {
+        case .nextStep:
+            EmptyView()
         case .user(let text, let imageCount):
             VStack(alignment: .trailing, spacing: 6) {
                 if imageCount > 0 {

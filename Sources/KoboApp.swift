@@ -1,6 +1,6 @@
 import SwiftUI
 
-@main
+
 struct KoboApp: App {
     @State private var store = SessionStore()
 

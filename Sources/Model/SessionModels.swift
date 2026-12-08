@@ -93,10 +93,19 @@ struct ProjectGroup: Identifiable {
     }
 }
 
+/// The box Claude leaves at the end of a turn: what is now true, and the decision that waits on the user with replies to pick from.
+struct NextStep: Sendable, Hashable {
+    let recap: String
+    let question: String?
+    /// Answers the user can send back as is, the recommended one first.
+    let choices: [String]
+}
+
 enum ChatItemKind: Sendable {
     case user(text: String, imageCount: Int)
     case assistant(text: String)
     case tools([ToolUse])
+    case nextStep(NextStep)
 }
 
 struct ChatItem: Identifiable, Sendable {

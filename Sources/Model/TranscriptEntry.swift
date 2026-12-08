@@ -20,6 +20,7 @@ enum TranscriptEntry {
     struct AssistantLine {
         let texts: [String]
         let tools: [ToolUse]
+        var nextStep: NextStep? = nil
         let stopReason: String?
         let timestamp: Date?
     }
@@ -106,6 +107,7 @@ enum TranscriptEntry {
         let message = object["message"] as? [String: Any]
         var texts: [String] = []
         var tools: [ToolUse] = []
+        var nextStep: NextStep?
 
         for block in message?["content"] as? [[String: Any]] ?? [] {
             switch block["type"] as? String {
@@ -117,6 +119,15 @@ enum TranscriptEntry {
             case "tool_use":
                 let name = block["name"] as? String ?? "Outil"
                 let input = block["input"] as? [String: Any]
+                if let step = Self.nextStep(tool: name, input: input) {
+                    nextStep = step
+                    continue
+                }
+                // Loading the box's tool is plumbing, not work worth a chip.
+                if name == "ToolSearch", let query = input?["query"] as? String,
+                   query.contains("propose_next_step") || query.contains("wrap_up") {
+                    continue
+                }
                 let writesFile = ["Write", "Edit", "MultiEdit"].contains(name)
                 tools.append(ToolUse(
                     name: displayName(forTool: name),
@@ -131,9 +142,27 @@ enum TranscriptEntry {
         return AssistantLine(
             texts: texts,
             tools: tools,
+            nextStep: nextStep,
             stopReason: message?["stop_reason"] as? String,
             timestamp: date(from: object["timestamp"])
         )
+    }
+
+    /// Kōbō's own « prochaine étape » tool, and the box Claude Desktop sessions leave with theirs.
+    static let nextStepTools: Set<String> = ["mcp__kobo__propose_next_step", "mcp__ccd_turn__wrap_up"]
+
+    private static func nextStep(tool name: String, input: [String: Any]?) -> NextStep? {
+        guard nextStepTools.contains(name), let input,
+              let recap = (input["recap"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !recap.isEmpty else {
+            return nil
+        }
+        let question = ((input["question"] ?? input["ask"]) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var choices = input["choices"] as? [String] ?? []
+        if choices.isEmpty, let actions = input["actions"] as? [[String: Any]] {
+            // Claude Desktop buttons that run an app action (commit, PR…) have no meaning here: keep the replies.
+            choices = actions.filter { $0["action"] == nil }.compactMap { $0["label"] as? String }
+        }
+        return NextStep(recap: recap, question: question?.isEmpty == true ? nil : question, choices: Array(choices.prefix(3)))
     }
 
     /// Text injected by the harness rather than typed by a person.

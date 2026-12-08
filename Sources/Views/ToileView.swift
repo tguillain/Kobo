@@ -66,10 +66,22 @@ struct ToileView: View {
             .opacity(openedProject == nil ? 1 : 0)
         }
         .overlay(alignment: .bottom) {
-            if let toast, openedProject == nil {
-                ArrangementToast(arrangement: toast, onUndo: undoArrangement)
-                    .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            if openedProject == nil {
+                VStack(spacing: 12) {
+                    if let toast {
+                        ArrangementToast(arrangement: toast, onUndo: undoArrangement)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if store.hasScanned, !store.projects.isEmpty {
+                        AskBar { path in
+                            openedTab = .journal
+                            withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                                openedProject = path
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 20)
             }
         }
         .background {
@@ -168,6 +180,167 @@ private struct ToileToolbar: View {
             .padding(.vertical, 7)
             .background(isFilled ? Color(hex: 0xECECEC) : .clear, in: .capsule)
             .contentShape(.capsule)
+    }
+}
+
+/// « Demande à ton IA locale… »: a question about the projects, answered on this Mac above the bar.
+private struct AskBar: View {
+    @Environment(SessionStore.self) private var store
+    let onOpenProject: (String) -> Void
+
+    @State private var question = ""
+    @State private var asked: String?
+    @State private var answer: String?
+    @State private var failure: String?
+    @State private var isThinking = false
+    @State private var namedProjects: [String] = []
+    @State private var task: Task<Void, Never>?
+    @FocusState private var isFocused: Bool
+
+    private static let lavender = Color(hex: 0xC9C8FF)
+
+    var body: some View {
+        let ai = store.ai
+
+        VStack(spacing: 10) {
+            if let asked {
+                answerCard(question: asked)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Self.lavender)
+                TextField(ai.isReady ? "Demande à ton IA locale… « où j'en étais sur \(store.projects.first?.name ?? "ce projet") ? »" : (ai.statusText ?? ""), text: $question)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($isFocused)
+                    .disabled(!ai.isReady)
+                    .onSubmit(send)
+                    .onExitCommand(perform: close)
+                Text("⌘K")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color(hex: 0x2C2C30), in: .capsule)
+            }
+            .padding(.leading, 18)
+            .padding([.trailing, .vertical], 8)
+            .background(Theme.floating, in: .capsule)
+            .shadow(color: .black.opacity(0.4), radius: 10, y: 6)
+        }
+        .frame(width: 520)
+        .background {
+            Button("Demander à l'IA locale") { isFocused = true }
+                .keyboardShortcut("k", modifiers: .command)
+                .hidden()
+        }
+    }
+
+    private func answerCard(question: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Text(question)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 20, height: 20)
+                        .background(Color(hex: 0x2C2C30), in: .circle)
+                }
+                .buttonStyle(.plain)
+                .help("Fermer (Échap)")
+            }
+            if isThinking {
+                HStack(spacing: 8) {
+                    TypingDots()
+                        .foregroundStyle(Self.lavender)
+                    Text("L'IA locale réfléchit…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            } else if let answer {
+                ScrollView {
+                    Text(answer)
+                        .font(.system(size: 14))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if let failure {
+                Text(failure)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.orange)
+            }
+            if !isThinking, !namedProjects.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(namedProjects, id: \.self) { path in
+                        Button {
+                            close()
+                            onOpenProject(path)
+                        } label: {
+                            Text("Ouvrir la fiche \(URL(fileURLWithPath: path).lastPathComponent)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color(hex: 0x2C2C30), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.floating, in: .rect(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
+    }
+
+    private func send() {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, store.ai.isReady, !isThinking else {
+            return
+        }
+        let context = AskContext(question: text, store: store)
+        question = ""
+        withAnimation(.snappy) {
+            asked = text
+            answer = nil
+            failure = nil
+            namedProjects = context.namedProjects
+            isThinking = true
+        }
+        task = Task {
+            do {
+                let reply = try await store.ai.ask(text, context: context)
+                withAnimation(.snappy) { answer = reply }
+            } catch {
+                withAnimation(.snappy) { failure = error.localizedDescription }
+            }
+            isThinking = false
+        }
+    }
+
+    /// Closes the answer and forgets the conversation; a new question starts afresh.
+    private func close() {
+        task?.cancel()
+        store.ai.endConversation()
+        withAnimation(.snappy) {
+            asked = nil
+            answer = nil
+            failure = nil
+            isThinking = false
+            namedProjects = []
+        }
+        question = ""
+        isFocused = false
     }
 }
 

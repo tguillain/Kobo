@@ -44,6 +44,9 @@ actor TranscriptReader {
             for text in line.texts {
                 add(.assistant(text: text))
             }
+            if let step = line.nextStep {
+                add(.nextStep(step))
+            }
             guard !line.tools.isEmpty else {
                 return
             }

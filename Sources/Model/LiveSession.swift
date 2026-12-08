@@ -127,14 +127,19 @@ final class LiveSession {
             "--permission-prompt-tool", "stdio",
             resume ? "--resume" : "--session-id", sessionID,
         ]
-        if !resume {
-            if let worktreeName {
-                process.arguments? += ["--worktree", worktreeName]
-            }
-            if let appendedPrompt, !appendedPrompt.isEmpty {
-                process.arguments? += ["--append-system-prompt", appendedPrompt]
-            }
+        if !resume, let worktreeName {
+            process.arguments? += ["--worktree", worktreeName]
         }
+        // Kōbō's « prochaine étape » box: the tool, allowed without asking, and when to use it.
+        var systemPrompt = NextStepServer.instructions
+        if !resume, let appendedPrompt, !appendedPrompt.isEmpty {
+            systemPrompt += "\n\n" + appendedPrompt
+        }
+        process.arguments? += [
+            "--mcp-config", NextStepServer.mcpConfig,
+            "--allowedTools", NextStepServer.fullToolName,
+            "--append-system-prompt", systemPrompt,
+        ]
 
         var environment = ProcessInfo.processInfo.environment
         let localBin = Self.claudeExecutable.deletingLastPathComponent().path

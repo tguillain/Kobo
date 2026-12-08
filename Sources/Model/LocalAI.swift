@@ -111,6 +111,43 @@ final class LocalAI {
         return workLeftWords.contains { lowered.contains($0) }
     }
 
+    // MARK: Questions
+
+    /// The conversation of the ⌘K bar, kept while it stays open so a follow-up question knows what came before.
+    @ObservationIgnored private var conversation: LanguageModelSession?
+
+    func endConversation() {
+        conversation = nil
+    }
+
+    /// Answers a question about the projects from what Kōbō knows of them, briefly, in French.
+    func ask(_ question: String, context: AskContext) async throws -> String {
+        let prompt = "\(context.text)\nQuestion : \(question)"
+        do {
+            return try await answer(prompt, in: conversation ?? newConversation())
+        } catch LanguageModelError.contextSizeExceeded {
+            // A long conversation filled the model's memory: start again with this question alone.
+            return try await answer(prompt, in: newConversation())
+        } catch {
+            throw Self.explain(error)
+        }
+    }
+
+    private func newConversation() -> LanguageModelSession {
+        let session = LanguageModelSession(instructions: """
+            Tu es l'assistant de Kōbō, l'app où un développeur suit ses projets et ses sessions Claude Code. \
+            À chaque question, on te donne l'état de ses projets : réponds seulement d'après ces informations, \
+            en français, en deux à quatre phrases simples, en le tutoyant. Si l'information n'y est pas, dis-le simplement. \
+            Ne cite pas de noms de fichiers ni de commits, sauf s'il les demande.
+            """)
+        conversation = session
+        return session
+    }
+
+    private func answer(_ prompt: String, in session: LanguageModelSession) async throws -> String {
+        try await session.respond(to: prompt).content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: Idées
 
     /// Turns a short idea into a request Claude can act on, with the files it will likely touch among `files`.
