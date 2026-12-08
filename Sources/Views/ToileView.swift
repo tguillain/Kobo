@@ -1,0 +1,204 @@
+import SwiftUI
+
+struct ToileView: View {
+    @Environment(SessionStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+
+        ZStack {
+            DotGrid()
+                .ignoresSafeArea()
+
+            if !store.hasScanned {
+                ProgressView()
+            } else if store.projects.isEmpty {
+                EmptyToileView()
+            } else {
+                ScrollView([.horizontal, .vertical]) {
+                    HStack(alignment: .top, spacing: 32) {
+                        ForEach(store.projects) { project in
+                            ProjectColumn(project: project)
+                        }
+                    }
+                    .padding(40)
+                }
+            }
+        }
+        .navigationTitle("Kōbō")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Toggle(isOn: $store.showClaudeDesktopSessions) {
+                    Label("Sessions Claude Desktop", systemImage: "macwindow")
+                }
+                .toggleStyle(.button)
+                .help("Afficher aussi les sessions lancées depuis Claude Desktop")
+            }
+        }
+    }
+}
+
+private struct EmptyToileView: View {
+    @Environment(SessionStore.self) private var store
+
+    var body: some View {
+        VStack(spacing: 18) {
+            CompanionView(state: .sleeping, color: Color(hex: 0x6E6CF6), size: 96)
+            Text("Aucune session lancée en ligne de commande")
+                .font(Theme.rounded(22))
+            Text("Kōbō montre les sessions Claude Code lancées hors de Claude Desktop.")
+                .foregroundStyle(Theme.secondaryText)
+            if store.hiddenDesktopSessionCount > 0 {
+                Button("Afficher les \(store.hiddenDesktopSessionCount) sessions de Claude Desktop") {
+                    store.showClaudeDesktopSessions = true
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .padding(.top, 6)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(40)
+    }
+}
+
+private struct ProjectColumn: View {
+    @Environment(SessionStore.self) private var store
+    let project: ProjectGroup
+
+    @State private var showsAllSleeping = false
+    private static let collapsedSleepingCount = 3
+
+    var body: some View {
+        let style = ProjectStyle(projectName: project.name)
+        let waiting = sessions(in: .waiting)
+        let working = sessions(in: .working)
+        let sleeping = sessions(in: .sleeping)
+        let visibleSleeping = showsAllSleeping ? sleeping : Array(sleeping.prefix(Self.collapsedSleepingCount))
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ProjectTile(name: project.name, size: 40)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(project.name)
+                        .font(Theme.rounded(18, weight: .heavy))
+                    Text(project.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .padding(.bottom, 4)
+
+            section("T'attend", color: style.color, sessions: waiting)
+            section("Travaille", color: style.color, sessions: working)
+            section("Fait sa sieste", color: Theme.secondaryText, sessions: visibleSleeping)
+
+            if sleeping.count > Self.collapsedSleepingCount {
+                Button(showsAllSleeping ? "Replier" : "+ \(sleeping.count - Self.collapsedSleepingCount) autres qui dorment") {
+                    withAnimation(.snappy) {
+                        showsAllSleeping.toggle()
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.callout)
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.leading, 4)
+            }
+        }
+        .frame(width: 280, alignment: .leading)
+    }
+
+    private func sessions(in state: SessionState) -> [SessionSummary] {
+        project.sessions.filter { store.state(of: $0) == state }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, color: Color, sessions: [SessionSummary]) -> some View {
+        if !sessions.isEmpty {
+            Text(title.uppercased())
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(color)
+                .padding(.top, 4)
+            ForEach(sessions) { session in
+                SessionCard(session: session)
+            }
+        }
+    }
+}
+
+private struct SessionCard: View {
+    @Environment(SessionStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    let session: SessionSummary
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let state = store.state(of: session)
+        let style = ProjectStyle(projectName: session.projectName)
+
+        Button {
+            openWindow(value: session.id)
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                CompanionView(state: state, color: style.color, size: 44)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(session.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle(for: state))
+                        .font(.caption)
+                        .foregroundStyle(state == .sleeping ? Theme.secondaryText : style.color.mix(with: .white, by: 0.45))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(background(for: state, color: style.color), in: .rect(cornerRadius: 18, style: .continuous))
+            .overlay {
+                if state == .waiting {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(style.color, lineWidth: 2)
+                }
+            }
+            .contentShape(.rect(cornerRadius: 18))
+            .offset(y: isHovered ? -2 : 0)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.snappy(duration: 0.18)) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityLabel("\(session.title), \(subtitle(for: state))")
+    }
+
+    private func background(for state: SessionState, color: Color) -> Color {
+        switch state {
+        case .waiting: color.mix(with: Theme.card, by: 0.82)
+        case .working: color.mix(with: Theme.card, by: 0.9)
+        case .sleeping: Theme.card
+        }
+    }
+
+    private func subtitle(for state: SessionState) -> String {
+        let when = session.lastActivity.formatted(.relative(presentation: .named).locale(Locale(identifier: "fr_FR")))
+        switch state {
+        case .waiting:
+            return session.lastAssistantText ?? "T'attend · \(when)"
+        case .working:
+            if let tool = session.lastTool {
+                return [tool.name, tool.detail].compactMap { $0 }.joined(separator: " · ")
+            }
+            return "Travaille…"
+        case .sleeping:
+            return "Terminée · \(when)"
+        }
+    }
+}

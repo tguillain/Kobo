@@ -1,0 +1,35 @@
+name: Kobo
+options:
+  bundleIdPrefix: com.tguillain
+  deploymentTarget:
+    macOS: "27.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Kobo:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Kōbō
+        CFBundleName: Kōbō
+        LSApplicationCategoryType: public.app-category.developer-tools
+        CFBundleURLTypes:
+          - CFBundleURLName: com.tguillain.kobo
+            CFBundleURLSchemes:
+              - kobo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tguillain.kobo
+        PRODUCT_NAME: Kobo
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        GENERATE_INFOPLIST_FILE: YES

@@ -1,0 +1,169 @@
+import Foundation
+
+/// One meaningful line of a Claude Code session file (`~/.claude/projects/<dossier>/<id>.jsonl`).
+/// Every other line type (api requests, snapshots, attachments…) is ignored.
+enum TranscriptEntry {
+    case title(String)
+    case user(UserLine)
+    case assistant(AssistantLine)
+
+    struct UserLine {
+        let text: String?
+        let imageCount: Int
+        let isToolResult: Bool
+        let cwd: String?
+        let entrypoint: String?
+        let gitBranch: String?
+        let timestamp: Date?
+    }
+
+    struct AssistantLine {
+        let texts: [String]
+        let tools: [ToolUse]
+        let stopReason: String?
+        let timestamp: Date?
+    }
+
+    private static let needles: [Data] = [
+        Data(#""type":"user""#.utf8),
+        Data(#""type":"assistant""#.utf8),
+        Data(#""type":"custom-title""#.utf8),
+    ]
+
+    private static let timestampStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    static func parse(line: Data) -> TranscriptEntry? {
+        guard needles.contains(where: { line.range(of: $0) != nil }) else {
+            return nil
+        }
+        guard
+            let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+            let type = object["type"] as? String
+        else {
+            return nil
+        }
+        if object["isSidechain"] as? Bool == true {
+            return nil
+        }
+        switch type {
+        case "custom-title":
+            guard let title = object["customTitle"] as? String, !title.isEmpty else {
+                return nil
+            }
+            return .title(title)
+        case "user":
+            if object["isMeta"] as? Bool == true {
+                return nil
+            }
+            return .user(parseUser(object))
+        case "assistant":
+            return .assistant(parseAssistant(object))
+        default:
+            return nil
+        }
+    }
+
+    private static func parseUser(_ object: [String: Any]) -> UserLine {
+        let message = object["message"] as? [String: Any]
+        var texts: [String] = []
+        var imageCount = 0
+        var isToolResult = false
+
+        if let content = message?["content"] as? String {
+            texts.append(content)
+        } else if let blocks = message?["content"] as? [[String: Any]] {
+            for block in blocks {
+                switch block["type"] as? String {
+                case "text":
+                    if let text = block["text"] as? String {
+                        texts.append(text)
+                    }
+                case "image":
+                    imageCount += 1
+                case "tool_result":
+                    isToolResult = true
+                default:
+                    break
+                }
+            }
+        }
+
+        let visibleTexts = texts.filter { !isMachineText($0) }
+        let joined = visibleTexts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return UserLine(
+            text: joined.isEmpty ? nil : joined,
+            imageCount: imageCount,
+            isToolResult: isToolResult,
+            cwd: object["cwd"] as? String,
+            entrypoint: object["entrypoint"] as? String,
+            gitBranch: object["gitBranch"] as? String,
+            timestamp: date(from: object["timestamp"])
+        )
+    }
+
+    private static func parseAssistant(_ object: [String: Any]) -> AssistantLine {
+        let message = object["message"] as? [String: Any]
+        var texts: [String] = []
+        var tools: [ToolUse] = []
+
+        for block in message?["content"] as? [[String: Any]] ?? [] {
+            switch block["type"] as? String {
+            case "text":
+                if let text = block["text"] as? String,
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    texts.append(text)
+                }
+            case "tool_use":
+                let name = block["name"] as? String ?? "Outil"
+                tools.append(ToolUse(name: displayName(forTool: name), detail: toolDetail(block["input"])))
+            default:
+                break
+            }
+        }
+
+        return AssistantLine(
+            texts: texts,
+            tools: tools,
+            stopReason: message?["stop_reason"] as? String,
+            timestamp: date(from: object["timestamp"])
+        )
+    }
+
+    /// Text injected by the harness rather than typed by a person.
+    private static func isMachineText(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<")
+    }
+
+    private static func displayName(forTool name: String) -> String {
+        if name.hasPrefix("mcp__") {
+            return name.split(separator: "__").last.map(String.init) ?? name
+        }
+        return name
+    }
+
+    private static func toolDetail(_ input: Any?) -> String? {
+        guard let input = input as? [String: Any] else {
+            return nil
+        }
+        let candidates: [String?] = [
+            input["description"] as? String,
+            (input["file_path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent },
+            input["command"] as? String,
+            input["pattern"] as? String,
+            input["query"] as? String,
+        ]
+        guard let detail = candidates.compactMap({ $0 }).first(where: { !$0.isEmpty }) else {
+            return nil
+        }
+        let singleLine = detail.replacingOccurrences(of: "\n", with: " ")
+        return singleLine.count > 80 ? String(singleLine.prefix(79)) + "…" : singleLine
+    }
+
+    private static func date(from value: Any?) -> Date? {
+        guard let string = value as? String else {
+            return nil
+        }
+        return try? timestampStyle.parse(string)
+    }
+}
