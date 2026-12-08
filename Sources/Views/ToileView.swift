@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ToileView: View {
     @Environment(SessionStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var store = store
@@ -28,6 +29,14 @@ struct ToileView: View {
         .navigationTitle("Kōbō")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                Button {
+                    chooseFolderForNewSession()
+                } label: {
+                    Label("Nouvelle session", systemImage: "plus")
+                }
+                .help("Lancer une session Claude dans un dossier")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Toggle(isOn: $store.showClaudeDesktopSessions) {
                     Label("Sessions Claude Desktop", systemImage: "macwindow")
                 }
@@ -35,6 +44,22 @@ struct ToileView: View {
                 .help("Afficher aussi les sessions lancées depuis Claude Desktop")
             }
         }
+    }
+}
+
+extension ToileView {
+    private func chooseFolderForNewSession() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Lancer ici"
+        panel.message = "Choisis le dossier du projet"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Projects")
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        openWindow(value: store.newSession(in: url.path))
     }
 }
 
@@ -64,6 +89,7 @@ private struct EmptyToileView: View {
 
 private struct ProjectColumn: View {
     @Environment(SessionStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     let project: ProjectGroup
 
     @State private var showsAllSleeping = false
@@ -88,6 +114,17 @@ private struct ProjectColumn: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                Spacer(minLength: 0)
+                Button {
+                    openWindow(value: store.newSession(in: project.path))
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 26, height: 26)
+                        .background(Theme.raised, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .help("Nouvelle session dans \(project.name)")
             }
             .padding(.bottom, 4)
 

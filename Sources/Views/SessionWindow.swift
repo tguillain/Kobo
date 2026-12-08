@@ -29,7 +29,7 @@ struct SessionWindow: View {
     let sessionID: String
 
     var body: some View {
-        if let session = store.session(id: sessionID) {
+        if let session = store.displayedSession(id: sessionID) {
             SessionContent(session: session)
                 .navigationTitle(session.title)
         } else if store.hasScanned {
@@ -45,6 +45,12 @@ private struct SessionContent: View {
     let session: SessionSummary
 
     @State private var transcript: TranscriptModel?
+    @State private var draft = ""
+    @FocusState private var composerFocused: Bool
+
+    private var live: LiveSession? {
+        store.live[session.id]
+    }
 
     var body: some View {
         let style = ProjectStyle(projectName: session.projectName)
@@ -98,6 +104,30 @@ private struct SessionContent: View {
                     ForEach(transcript.items) { item in
                         ChatItemView(item: item, accent: style.color)
                     }
+                    if transcript.items.isEmpty, live?.isBusy != true {
+                        Text("Écris ta première demande pour \(session.projectName).")
+                            .foregroundStyle(Theme.secondaryText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
+                    }
+                    if let live {
+                        ForEach(live.permissions) { request in
+                            PermissionCard(request: request, accent: style.color, live: live)
+                        }
+                        if live.isBusy, live.permissions.isEmpty {
+                            HStack(spacing: 10) {
+                                CompanionView(state: .working, color: style.color, size: 26)
+                                Text("Travaille…")
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                        }
+                        if let error = live.lastError {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.callout)
+                                .foregroundStyle(.orange)
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
                 .frame(maxWidth: 720)
                 .padding(.horizontal, 32)
@@ -112,25 +142,64 @@ private struct SessionContent: View {
     }
 
     private func composer(style: ProjectStyle) -> some View {
-        HStack(spacing: 10) {
-            Text("Répondre depuis Kōbō arrive dans la V1. Pour l'instant, la session se suit ici en direct.")
-                .foregroundStyle(Theme.secondaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "arrow.up")
-                .font(.system(size: 13, weight: .bold))
-                .frame(width: 32, height: 32)
-                .background(style.color.opacity(0.35), in: .circle)
-                .foregroundStyle(.white.opacity(0.6))
-                .accessibilityHidden(true)
+        let isBusy = live?.isBusy == true
+        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy
+
+        return HStack(alignment: .bottom, spacing: 10) {
+            TextField("Répondre à Claude…", text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...8)
+                .focused($composerFocused)
+                .onSubmit(send)
+                .padding(.vertical, 7)
+            if isBusy {
+                Button {
+                    live?.interrupt()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 32, height: 32)
+                        .background(Theme.card, in: .circle)
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .help("Arrêter Claude")
+            } else {
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .frame(width: 32, height: 32)
+                        .background(canSend ? style.color : style.color.opacity(0.35), in: .circle)
+                        .foregroundStyle(.white.opacity(canSend ? 1 : 0.6))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Envoyer")
+            }
         }
-        .font(.callout)
+        .font(.body)
         .padding(.leading, 18)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
         .background(Theme.raised, in: .rect(cornerRadius: 22, style: .continuous))
         .frame(maxWidth: 720)
         .padding(.horizontal, 32)
         .padding(.vertical, 16)
+        .onAppear { composerFocused = true }
+    }
+
+    private func send() {
+        guard live?.isBusy != true else {
+            return
+        }
+        let text = draft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        let resume = store.session(id: session.id) != nil
+        store.liveSession(for: session.id, projectPath: session.projectPath).send(text, resume: resume)
+        draft = ""
     }
 
     private func stateLabel(_ state: SessionState) -> String {
@@ -194,5 +263,55 @@ private struct ChatItemView: View {
     private func markdown(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+private struct PermissionCard: View {
+    let request: PermissionRequest
+    let accent: Color
+    let live: LiveSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "hand.raised.fill")
+                    .foregroundStyle(accent.mix(with: .white, by: 0.3))
+                Text("Claude veut utiliser \(request.toolName)")
+                    .font(.headline)
+            }
+            if let explanation = request.explanation {
+                Text(explanation)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            if let summary = request.summary {
+                Text(summary)
+                    .font(.system(.callout, design: .monospaced))
+                    .lineLimit(6)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.25), in: .rect(cornerRadius: 10, style: .continuous))
+            }
+            HStack(spacing: 8) {
+                Button("Refuser") {
+                    live.deny(request)
+                }
+                Spacer()
+                if !request.suggestions.isEmpty {
+                    Button("Toujours autoriser") {
+                        live.allow(request, always: true)
+                    }
+                }
+                Button("Autoriser") {
+                    live.allow(request)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+            }
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+        }
+        .padding(16)
+        .background(accent.mix(with: Theme.card, by: 0.85), in: .rect(cornerRadius: 18, style: .continuous))
     }
 }

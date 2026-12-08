@@ -10,6 +10,7 @@ final class SessionStore {
     private(set) var sessions: [SessionSummary] = []
     private(set) var now = Date()
     private(set) var hasScanned = false
+    private(set) var live: [String: LiveSession] = [:]
 
     var showClaudeDesktopSessions: Bool {
         didSet {
@@ -68,6 +69,70 @@ final class SessionStore {
     }
 
     func state(of session: SessionSummary) -> SessionState {
-        session.state(at: now)
+        if let live = live[session.id] {
+            if live.needsAnswer {
+                return .waiting
+            }
+            if live.isBusy {
+                return .working
+            }
+            if live.isRunning {
+                return .waiting
+            }
+        }
+        return session.state(at: now)
+    }
+
+    /// The process driving this session, created on demand when the user writes in its window.
+    func liveSession(for sessionID: String, projectPath: String) -> LiveSession {
+        if let existing = live[sessionID] {
+            return existing
+        }
+        let session = LiveSession(sessionID: sessionID, projectPath: projectPath)
+        live[sessionID] = session
+        return session
+    }
+
+    /// Prepares a brand-new session in `projectPath` and returns its id; its window opens before its file exists.
+    func newSession(in projectPath: String) -> String {
+        let id = UUID().uuidString.lowercased()
+        pendingNewSessions[id] = projectPath
+        _ = liveSession(for: id, projectPath: projectPath)
+        return id
+    }
+
+    private(set) var pendingNewSessions: [String: String] = [:]
+
+    /// What a session window shows: the scanned session, or a placeholder for a new one not written to disk yet.
+    func displayedSession(id: String) -> SessionSummary? {
+        if let session = session(id: id) {
+            return session
+        }
+        guard let projectPath = pendingNewSessions[id] else {
+            return nil
+        }
+        let folder = String(projectPath.map { $0.isLetter && $0.isASCII || $0.isNumber && $0.isASCII ? $0 : "-" })
+        let fileURL = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: ".claude/projects")
+            .appending(path: folder)
+            .appending(path: "\(id).jsonl")
+        return SessionSummary(
+            id: id,
+            fileURL: fileURL,
+            projectPath: projectPath,
+            title: "Nouvelle session",
+            lastActivity: now,
+            lastTurn: .none,
+            entrypoint: "sdk-cli",
+            gitBranch: nil,
+            lastAssistantText: nil,
+            lastTool: nil
+        )
+    }
+
+    func shutDownLiveSessions() {
+        for session in live.values {
+            session.stop()
+        }
     }
 }

@@ -11,6 +11,9 @@ struct KoboApp: App {
                 .frame(minWidth: 900, minHeight: 600)
                 .preferredColorScheme(.dark)
                 .task { store.start() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.shutDownLiveSessions()
+                }
                 .modifier(SessionLinkHandler())
         }
         .defaultSize(width: 1280, height: 820)
