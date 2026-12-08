@@ -21,6 +21,7 @@ struct BoardView: View {
     @State private var offset: CGSize = .zero
     @State private var hasFitted = false
     @State private var dragStart: CGSize?
+    @State private var boardSize: CGSize = .zero
     @State private var isSettled = true
     @State private var settleTask: Task<Void, Never>?
 
@@ -177,8 +178,7 @@ struct BoardView: View {
                 CanvasInput(
                     onPan: { delta in
                         noteInteraction()
-                        offset.width += delta.width
-                        offset.height += delta.height
+                        setOffset(CGSize(width: offset.width + delta.width, height: offset.height + delta.height))
                     },
                     onZoom: { factor, point in
                         noteInteraction()
@@ -195,7 +195,7 @@ struct BoardView: View {
                         noteInteraction()
                         let start = dragStart ?? offset
                         dragStart = start
-                        offset = CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height)
+                        setOffset(CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height))
                         NSCursor.closedHand.set()
                     }
                     .onEnded { _ in
@@ -213,6 +213,10 @@ struct BoardView: View {
             }
             .onChange(of: layout.folder) {
                 fitOnce(layout)
+            }
+            .onChange(of: layout.bounds.size, initial: true) {
+                boardSize = layout.bounds.size
+                setOffset(offset)
             }
         }
     }
@@ -417,11 +421,19 @@ struct BoardView: View {
     private func zoom(by factor: CGFloat, around point: CGPoint) {
         let newScale = min(max(scale * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         let ratio = newScale / scale
-        offset = CGSize(
+        let shifted = CGSize(
             width: point.x - (point.x - offset.width) * ratio,
             height: point.y - (point.y - offset.height) * ratio
         )
         scale = newScale
+        setOffset(shifted)
+    }
+
+    /// Moves the board, but never so far that its screens leave the view.
+    private func setOffset(_ value: CGSize) {
+        let label = Self.labelHeight(scale) / max(scale, 0.01)
+        let content = CGRect(x: 0, y: -label, width: boardSize.width, height: boardSize.height + label)
+        offset = SurfaceLimits.clamp(value, content: content, scale: scale, viewport: viewportSize)
     }
 }
 

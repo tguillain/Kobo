@@ -117,3 +117,28 @@ struct SurfaceDots: View {
         .background(Theme.canvas)
     }
 }
+
+/// Keeps a pannable surface from losing its content: however far one moves, part of the content stays in view.
+enum SurfaceLimits {
+    /// How much of the content, at least, stays on screen, in points.
+    private static let maximumMargin: CGFloat = 360
+
+    /// The nearest offset where `content` (in surface coordinates, drawn at `scale` and moved by the offset) still reaches into the view.
+    static func clamp(_ offset: CGSize, content: CGRect, scale: CGFloat, viewport: CGSize) -> CGSize {
+        guard !content.isNull, content.width > 0, viewport.width > 0, viewport.height > 0 else {
+            return offset
+        }
+        let margin = min(maximumMargin, min(viewport.width, viewport.height) * 0.45)
+        return CGSize(
+            width: clamp(offset.width, low: margin - content.maxX * scale, high: viewport.width - margin - content.minX * scale),
+            height: clamp(offset.height, low: margin - content.maxY * scale, high: viewport.height - margin - content.minY * scale)
+        )
+    }
+
+    private static func clamp(_ value: CGFloat, low: CGFloat, high: CGFloat) -> CGFloat {
+        guard low <= high else {
+            return (low + high) / 2
+        }
+        return min(max(value, low), high)
+    }
+}

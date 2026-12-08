@@ -13,9 +13,12 @@ struct IdeaNote: View {
     @State private var folderError: String?
     @FocusState private var isFocused: Bool
 
-    private static let paper = Color(hex: 0xF5DF7A)
+    private static let paper = Color(hex: 0xF7E27A)
     private static let loosePaper = Color(hex: 0xEDE4C8)
-    private static let ink = Color(hex: 0x2B2410)
+    private static let ink = Color(hex: 0x2B2405)
+
+    /// A sticky note with its bottom-right corner curling a little.
+    private static let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6, bottomTrailingRadius: 20, topTrailingRadius: 6, style: .continuous)
 
     private var isEditing: Bool {
         store.ideas.editingID == idea.id
@@ -26,15 +29,15 @@ struct IdeaNote: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("IDÉE · \((projectName ?? "en vrac").uppercased())")
-                .font(.system(size: 11, weight: .heavy))
-                .foregroundStyle(Self.ink.opacity(0.65))
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Self.ink)
 
             if isEditing {
                 TextField("Une idée…", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(Theme.rounded(17))
+                    .font(Theme.rounded(16))
                     .foregroundStyle(Self.ink)
                     .lineLimit(1...6)
                     .focused($isFocused)
@@ -45,7 +48,8 @@ struct IdeaNote: View {
                     .foregroundStyle(Self.ink.opacity(0.6))
             } else {
                 Text(idea.text)
-                    .font(Theme.rounded(17))
+                    .font(Theme.rounded(16))
+                    .lineSpacing(2)
                     .foregroundStyle(Self.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .onTapGesture(count: 2, perform: edit)
@@ -53,14 +57,10 @@ struct IdeaNote: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(idea.projectPath == nil ? Self.loosePaper : Self.paper, in: .rect(cornerRadius: 8, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Self.ink.opacity(0.12))
-        }
-        .rotationEffect(.degrees(-1))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+        .frame(width: 250, alignment: .leading)
+        .background(idea.projectPath == nil ? Self.loosePaper : Self.paper, in: Self.shape)
+        .rotationEffect(.degrees(-2))
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 10)
         .draggable(idea.id.uuidString) {
             Text(idea.text)
                 .font(Theme.rounded(15))
@@ -108,7 +108,6 @@ struct IdeaNote: View {
     private var actions: some View {
         if idea.projectPath != nil {
             HStack {
-                Spacer()
                 Button {
                     if let id = store.launch(idea) {
                         openWindow(value: id)
@@ -117,12 +116,13 @@ struct IdeaNote: View {
                     Text("Lancer une session →")
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 7)
                         .background(Self.ink, in: .capsule)
                         .foregroundStyle(Self.paper)
                 }
                 .buttonStyle(.plain)
                 .help("Ouvre une session dans le projet avec cette idée comme première demande")
+                Spacer()
             }
         } else if isCreatingFolder {
             VStack(alignment: .leading, spacing: 6) {

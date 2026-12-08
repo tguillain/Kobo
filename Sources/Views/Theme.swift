@@ -5,6 +5,8 @@ enum Theme {
     static let dot = Color(hex: 0x2A2A2E)
     static let card = Color(hex: 0x1C1C1F)
     static let raised = Color(hex: 0x232326)
+    /// Bars and controls floating over the canvas.
+    static let floating = Color(hex: 0x1D1D20)
     static let secondaryText = Color(hex: 0x9A9A9E)
 
     static func rounded(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {

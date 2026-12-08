@@ -17,7 +17,15 @@ struct KoboApp: App {
                 .modifier(SessionLinkHandler(store: store))
         }
         .defaultSize(width: 1280, height: 820)
+        .windowStyle(.hiddenTitleBar)
         .handlesExternalEvents(matching: ["*"])
+        .commands {
+            CommandGroup(after: .toolbar) {
+                Toggle("Sessions Claude Desktop", isOn: $store.showClaudeDesktopSessions)
+                Toggle("Maquettes posées sur les cartes", isOn: $store.showPinnedPreviews)
+                Divider()
+            }
+        }
 
         WindowGroup("Session", for: String.self) { $sessionID in
             if let sessionID {

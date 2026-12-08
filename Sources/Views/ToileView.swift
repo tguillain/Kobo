@@ -45,45 +45,59 @@ struct ToileView: View {
                 }
             }
         }
-        .navigationTitle("Kōbō")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    withAnimation(.snappy) {
-                        _ = store.ideas.add(in: nil)
+        .overlay(alignment: .top) {
+            ZStack(alignment: .top) {
+                Color.clear
+                    .frame(height: 46)
+                    .contentShape(.rect)
+                    .gesture(WindowDragGesture())
+                ToileToolbar(
+                    onNewSession: chooseFolderForNewSession,
+                    onNewIdea: {
+                        withAnimation(.snappy) {
+                            _ = store.ideas.add(in: nil)
+                        }
                     }
-                } label: {
-                    Label("Idée", systemImage: "plus")
-                        .labelStyle(.titleAndIcon)
-                }
-                .help("Noter une idée sur la toile (⌘I)")
-                .keyboardShortcut("i", modifiers: .command)
+                )
+                .padding(.top, 12)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    chooseFolderForNewSession()
-                } label: {
-                    Label("Nouvelle session", systemImage: "plus")
-                }
-                .help("Lancer une session Claude dans un dossier")
-            }
-            if !store.pinnedPreviews.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Toggle(isOn: $store.showPinnedPreviews) {
-                        Label("Maquettes visibles", systemImage: "photo.on.rectangle")
-                    }
-                    .toggleStyle(.button)
-                    .help("Afficher les maquettes posées sur les cartes")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Toggle(isOn: $store.showClaudeDesktopSessions) {
-                    Label("Sessions Claude Desktop", systemImage: "macwindow")
-                }
-                .toggleStyle(.button)
-                .help("Afficher aussi les sessions lancées depuis Claude Desktop")
-            }
+            .opacity(openedProject == nil ? 1 : 0)
         }
+        .ignoresSafeArea()
+    }
+}
+
+/// The floating bar at the top of the canvas, as in the mockup: one filled action and its lighter neighbours.
+private struct ToileToolbar: View {
+    let onNewSession: () -> Void
+    let onNewIdea: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onNewSession) {
+                Text("+ Session")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.canvas)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color(hex: 0xECECEC), in: .capsule)
+            }
+            .help("Lancer une session Claude dans un dossier")
+            Button(action: onNewIdea) {
+                Text("+ Idée")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xC7C7CC))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .contentShape(.capsule)
+            }
+            .help("Noter une idée sur la toile (⌘I)")
+            .keyboardShortcut("i", modifiers: .command)
+        }
+        .buttonStyle(.plain)
+        .padding(5)
+        .background(Theme.floating, in: .capsule)
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 6)
     }
 }
 
@@ -137,6 +151,7 @@ private struct ToileSurface: View {
     @State private var panStart: CGSize?
     @State private var moveStart: (key: String, position: CGPoint)?
     @State private var viewportSize: CGSize = .zero
+    @State private var groupSizes: [String: CGSize] = [:]
 
     private static let zoomRange: ClosedRange<CGFloat> = 0.25...2
 
@@ -162,6 +177,7 @@ private struct ToileSurface: View {
                     if !store.ideas.pending(in: nil).isEmpty {
                         let position = layout.position(of: ToileLayout.looseIdeasKey, among: keys)
                         LooseIdeasColumn(onMove: { moveGroup(ToileLayout.looseIdeasKey, by: $0, ended: $1) })
+                            .measuredSize(ToileLayout.looseIdeasKey)
                             .offset(x: position.x, y: position.y)
                     }
                     ForEach(store.projects) { project in
@@ -171,16 +187,17 @@ private struct ToileSurface: View {
                             onOpen: { onOpenProject(project.path) },
                             onMove: { moveGroup(project.path, by: $0, ended: $1) }
                         )
+                        .measuredSize(project.path)
                         .offset(x: position.x, y: position.y)
                     }
                 }
+                .onPreferenceChange(GroupSizes.self) { groupSizes = $0 }
                 .scaleEffect(layout.scale, anchor: .topLeading)
                 .offset(layout.offset)
 
                 CanvasInput(
                     onPan: { delta in
-                        layout.offset.width += delta.width
-                        layout.offset.height += delta.height
+                        setOffset(CGSize(width: layout.offset.width + delta.width, height: layout.offset.height + delta.height))
                     },
                     onZoom: { factor, point in
                         zoom(by: factor, around: point)
@@ -189,13 +206,18 @@ private struct ToileSurface: View {
                 )
 
                 zoomControl
-                    .padding(20)
+                    .padding(.leading, 18)
+                    .padding(.bottom, 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .clipped()
             .onAppear { viewportSize = proxy.size }
-            .onChange(of: proxy.size) { viewportSize = proxy.size }
+            .onChange(of: proxy.size) {
+                viewportSize = proxy.size
+                setOffset(layout.offset)
+            }
+            .onChange(of: groupSizes) { setOffset(layout.offset) }
         }
         .onAppear { layout.placeNewGroups(keys) }
         .onChange(of: keys) { layout.placeNewGroups(keys) }
@@ -206,7 +228,7 @@ private struct ToileSurface: View {
             .onChanged { value in
                 let start = panStart ?? store.layout.offset
                 panStart = start
-                store.layout.offset = CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height)
+                setOffset(CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height))
                 NSCursor.closedHand.set()
             }
             .onEnded { _ in
@@ -232,11 +254,25 @@ private struct ToileSurface: View {
         let layout = store.layout
         let newScale = min(max(layout.scale * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         let ratio = newScale / layout.scale
-        layout.offset = CGSize(
+        let shifted = CGSize(
             width: point.x - (point.x - layout.offset.width) * ratio,
             height: point.y - (point.y - layout.offset.height) * ratio
         )
         layout.scale = newScale
+        setOffset(shifted)
+    }
+
+    /// Where everything on the canvas is, in canvas points: each group at its place with its measured size.
+    private var contentBounds: CGRect {
+        groupSizes.reduce(CGRect.null) { bounds, entry in
+            let position = store.layout.position(of: entry.key, among: groupKeys)
+            return bounds.union(CGRect(origin: position, size: entry.value))
+        }
+    }
+
+    /// Moves the view, but never so far that the projects leave the screen.
+    private func setOffset(_ offset: CGSize) {
+        store.layout.offset = SurfaceLimits.clamp(offset, content: contentBounds, scale: store.layout.scale, viewport: viewportSize)
     }
 
     private var zoomControl: some View {
@@ -246,7 +282,9 @@ private struct ToileSurface: View {
                 withAnimation(.snappy) { zoom(by: 1 / 1.25, around: center) }
             } label: {
                 Image(systemName: "minus")
-                    .frame(width: 26, height: 26)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 32, height: 32)
+                    .contentShape(.rect)
             }
             .help("Dézoomer")
             Button {
@@ -255,26 +293,43 @@ private struct ToileSurface: View {
                 }
             } label: {
                 Text("\(Int((store.layout.scale * 100).rounded())) %")
+                    .font(.system(size: 12))
                     .monospacedDigit()
-                    .frame(minWidth: 48)
+                    .foregroundStyle(Color(hex: 0xC7C7CC))
+                    .padding(.horizontal, 6)
             }
             .help("Revenir à 100 %")
             Button {
                 withAnimation(.snappy) { zoom(by: 1.25, around: center) }
             } label: {
                 Image(systemName: "plus")
-                    .frame(width: 26, height: 26)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 32, height: 32)
+                    .contentShape(.rect)
             }
             .help("Zoomer")
         }
         .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .semibold))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.06))
+        .padding(4)
+        .background(Theme.floating, in: .rect(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Sizes of the groups on the canvas, to know where the content ends.
+private struct GroupSizes: PreferenceKey {
+    static let defaultValue: [String: CGSize] = [:]
+
+    static func reduce(value: inout [String: CGSize], nextValue: () -> [String: CGSize]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+extension View {
+    fileprivate func measuredSize(_ key: String) -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: GroupSizes.self, value: [key: proxy.size])
+            }
         }
     }
 }
@@ -310,6 +365,7 @@ private struct ProjectColumn: View {
 
     @State private var showsAllSleeping = false
     @State private var isDropTarget = false
+    @State private var isHeaderHovered = false
     private static let collapsedSleepingCount = 3
     private static let indent: CGFloat = 0
     private var space: String { "group-\(project.path)" }
@@ -321,7 +377,7 @@ private struct ProjectColumn: View {
         let visibleSleeping = showsAllSleeping ? sleeping : Array(sleeping.prefix(Self.collapsedSleepingCount))
         let ideas = store.ideas.pending(in: project.path)
 
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 40) {
             header(style: style)
                 .padding(.bottom, 26)
 
@@ -349,7 +405,7 @@ private struct ProjectColumn: View {
                 .padding(.leading, 14)
             }
         }
-        .frame(width: 300, alignment: .leading)
+        .frame(width: 320, alignment: .leading)
         .coordinateSpace(.named(space))
         .backgroundPreferenceValue(HangingFrames.self) { frames in
             links(to: frames, color: style.color)
@@ -377,9 +433,9 @@ private struct ProjectColumn: View {
     private func header(style: ProjectStyle) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                ProjectTile(name: project.name, size: 48)
+                ProjectTile(name: project.name, size: 44)
                 Text(project.name)
-                    .font(Theme.rounded(20, weight: .heavy))
+                    .font(Theme.rounded(18, weight: .heavy))
                     .lineLimit(1)
             }
             .contentShape(.rect)
@@ -401,22 +457,28 @@ private struct ProjectColumn: View {
             }
             .buttonStyle(.plain)
             .help("Nouvelle session dans \(project.name)")
+            .opacity(isHeaderHovered ? 1 : 0)
+        }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.15)) {
+                isHeaderHovered = hovering
+            }
         }
     }
 
     /// Dotted lines from the icon: straight down to the first card, curving along the left to the others.
     private func links(to frames: [String: CGRect], color: Color) -> some View {
         let margin: CGFloat = 60
-        let origin = CGPoint(x: 24 + margin, y: 52 + margin)
+        let origin = CGPoint(x: 22 + margin, y: 50 + margin)
         let sorted = frames.values.map { $0.offsetBy(dx: margin, dy: margin) }.sorted { $0.minY < $1.minY }
         return Canvas { context, _ in
             for (index, frame) in sorted.enumerated() {
                 var path = Path()
                 path.move(to: origin)
                 if index == 0 {
-                    path.addLine(to: CGPoint(x: origin.x, y: frame.minY))
+                    path.addLine(to: CGPoint(x: origin.x, y: frame.minY - 4))
                 } else {
-                    let end = CGPoint(x: frame.minX + 2, y: frame.minY + 22)
+                    let end = CGPoint(x: frame.minX + 20, y: frame.minY + 16)
                     let bulge = min(56, 30 + CGFloat(index) * 6)
                     path.addCurve(
                         to: end,
@@ -424,7 +486,7 @@ private struct ProjectColumn: View {
                         control2: CGPoint(x: end.x - bulge, y: end.y - (end.y - origin.y) * 0.25)
                     )
                 }
-                context.stroke(path, with: .color(color.opacity(index == 0 ? 0.9 : 0.55)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6]))
+                context.stroke(path, with: .color(index == 0 ? color : color.mix(with: Theme.canvas, by: 0.45)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6]))
             }
         }
         .padding(-margin)
@@ -442,55 +504,129 @@ private struct SessionCard: View {
     var body: some View {
         let state = store.state(of: session)
         let style = ProjectStyle(projectName: session.projectName)
+        let isAwake = state != .sleeping
 
         Button {
             openWindow(value: session.id)
         } label: {
             VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                CompanionView(state: state, color: style.color, size: 44)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 5) {
-                    if store.ideas.idea(forSession: session.id) != nil {
-                        Text("ÉTAIT UNE IDÉE")
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(Color(hex: 0xE8C84A))
+                HStack(alignment: isAwake ? .top : .center, spacing: isAwake ? 14 : 12) {
+                    CompanionView(state: state, color: style.color, size: isAwake ? 60 : 44)
+                    VStack(alignment: .leading, spacing: isAwake ? 6 : 2) {
+                        if store.ideas.idea(forSession: session.id) != nil {
+                            Text("ÉTAIT UNE IDÉE")
+                                .font(.system(size: 10, weight: .heavy))
+                                .foregroundStyle(Color(hex: 0xE8C84A))
+                        }
+                        Text(session.title)
+                            .font(.system(size: isAwake ? 14 : 13, weight: .semibold))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        details(state: state, color: style.color)
                     }
-                    Text(session.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(subtitle(for: state))
-                        .font(.caption)
-                        .foregroundStyle(state == .sleeping ? Theme.secondaryText : style.color.mix(with: .white, by: 0.45))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                if let mockup = pinnedMockup {
+                    MockupThumbnail(file: mockup)
+                }
             }
-            if let mockup = pinnedMockup {
-                MockupThumbnail(file: mockup)
-            }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(background(for: state, color: style.color), in: .rect(cornerRadius: 18, style: .continuous))
+            .padding(isAwake ? 16 : 14)
+            .frame(width: isAwake ? 320 : 280, alignment: .leading)
+            .background(background(for: state, color: style.color), in: .rect(cornerRadius: 20, style: .continuous))
             .overlay {
                 if state == .waiting {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .strokeBorder(style.color, lineWidth: 2)
                 }
             }
-            .contentShape(.rect(cornerRadius: 18))
-            .offset(y: isHovered ? -2 : 0)
+            .shadow(color: state == .waiting ? style.color.opacity(0.25) : .clear, radius: 20, y: 14)
+            .contentShape(.rect(cornerRadius: 20))
+            .offset(y: isHovered ? -3 : 0)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            withAnimation(.snappy(duration: 0.18)) {
+            withAnimation(.easeOut(duration: 0.2)) {
                 isHovered = hovering
             }
         }
-        .accessibilityLabel("\(session.title), \(subtitle(for: state))")
+        .accessibilityLabel("\(session.title), \(summary(for: state))")
+    }
+
+    @ViewBuilder
+    private func details(state: SessionState, color: Color) -> some View {
+        let tint = color.mix(with: .white, by: 0.55)
+        switch state {
+        case .waiting:
+            if let question {
+                Text(question)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x18181A))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.white, in: UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 3, bottomTrailingRadius: 12, topTrailingRadius: 12, style: .continuous))
+            }
+            Text([session.lastTool?.name, Self.when(session.lastActivity)].compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 12))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+        case .working:
+            HStack(spacing: 6) {
+                TypingDots()
+                Text(focus)
+                    .lineLimit(1)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(tint)
+        case .sleeping:
+            Text("Fait sa sieste · \(Self.when(session.lastActivity))")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: 0x8E8E93))
+        }
+    }
+
+    /// What the session asks: a pending permission first, otherwise Claude's last words.
+    private var question: String? {
+        if let request = store.live[session.id]?.permissions.first {
+            return "Je peux utiliser \(request.toolName) ?"
+        }
+        return session.lastAssistantText
+    }
+
+    /// What a working session is busy with, said the way the mockup does.
+    private var focus: String {
+        guard let tool = session.lastTool else {
+            return "Travaille…"
+        }
+        if let path = tool.filePath {
+            return "Concentré sur \(URL(fileURLWithPath: path).lastPathComponent)"
+        }
+        return [tool.name, tool.detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func summary(for state: SessionState) -> String {
+        switch state {
+        case .waiting: "t'attend"
+        case .working: focus
+        case .sleeping: "fait sa sieste"
+        }
+    }
+
+    /// "il y a 2 min", "hier", "lundi", "3 déc." — short, like a conversation.
+    private static func when(_ date: Date) -> String {
+        let french = Locale(identifier: "fr_FR")
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated).locale(french))
+        }
+        if calendar.isDateInYesterday(date) {
+            return "hier"
+        }
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: .now)).day, days < 7 {
+            return date.formatted(.dateTime.weekday(.wide).locale(french))
+        }
+        return date.formatted(.dateTime.day().month(.abbreviated).locale(french))
     }
 
     /// The mockup the user put on the canvas from the session's preview, if it still exists.
@@ -507,25 +643,30 @@ private struct SessionCard: View {
 
     private func background(for state: SessionState, color: Color) -> Color {
         switch state {
-        case .waiting: color.mix(with: Theme.card, by: 0.82)
+        case .waiting: color.mix(with: Theme.card, by: 0.86)
         case .working: color.mix(with: Theme.card, by: 0.9)
         case .sleeping: Theme.card
         }
     }
+}
 
-    private func subtitle(for state: SessionState) -> String {
-        let when = session.lastActivity.formatted(.relative(presentation: .named).locale(Locale(identifier: "fr_FR")))
-        switch state {
-        case .waiting:
-            return session.lastAssistantText ?? "T'attend · \(when)"
-        case .working:
-            if let tool = session.lastTool {
-                return [tool.name, tool.detail].compactMap { $0 }.joined(separator: " · ")
+/// Three dots hopping one after the other while a session works.
+private struct TypingDots: View {
+    var body: some View {
+        TimelineView(.animation) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2) {
+                ForEach(0..<3) { index in
+                    let phase = (time / 1.2 - Double(index) * 0.125).truncatingRemainder(dividingBy: 1)
+                    let lift = phase < 0.3 ? sin(phase / 0.3 * .pi) : 0
+                    Circle()
+                        .frame(width: 4, height: 4)
+                        .offset(y: -3 * lift)
+                        .opacity(0.5 + 0.5 * lift)
+                }
             }
-            return "Travaille…"
-        case .sleeping:
-            return "Terminée · \(when)"
         }
+        .accessibilityHidden(true)
     }
 }
 
