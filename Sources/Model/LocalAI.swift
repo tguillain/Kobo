@@ -320,6 +320,114 @@ final class LocalAI {
 
     // MARK: Model
 
+    // MARK: Workflow
+
+    /// Turns a request in plain words into a change of the workflow, applied to a copy for the user to accept.
+    /// The model first says what kind of change is asked, then fills only that one, picking blocks and
+    /// positions from closed lists: left free, it changed blocks nobody asked about.
+    func proposeChange(to workflow: Workflow, request: String) async throws -> WorkflowProposal {
+        let context = """
+            Un workflow est une suite de blocs qui s'enchaînent. Types de blocs : Déclencheur (ce qui lance le workflow), \
+            Étape Claude (Claude Code fait un travail), IA locale (un petit texte écrit sur le Mac), \
+            Contrôle (une commande qui réussit ou échoue, comme les tests), Toi (le développeur valide), \
+            Action (une commande ou une notification, comme git merge). Réponds en français, avec des textes courts.
+            """
+        let prompt = "Workflow actuel :\n\(workflow.description)\n\nDemande : \(request)"
+        let titles = workflow.orderedBlocks.map(\.title)
+        do {
+            let intent = try await LanguageModelSession(instructions: context + " Dis quel genre de changement la demande veut.")
+                .respond(to: prompt, generating: WorkflowIntent.self).content.action
+            let session = LanguageModelSession(instructions: context + " Fais seulement ce que la demande dit.")
+            var edits = WorkflowEdits()
+            switch intent {
+            case .ajouter:
+                let positions = titles.flatMap { ["avant « \($0) »", "après « \($0) »"] }
+                var properties: [DynamicGenerationSchema.Property] = [
+                    .init(name: "explication", description: "Une phrase qui dit ce que tu ajoutes.", schema: .init(type: String.self)),
+                    .init(name: "titre", description: "Titre court du nouveau bloc, deux ou trois mots.", schema: .init(type: String.self)),
+                    .init(name: "type", description: "Le type du nouveau bloc.", schema: .init(name: "Type", anyOf: WorkflowBlockKind.allCases.map(\.aiChoice))),
+                    .init(name: "consigne", description: "La consigne ou la commande du bloc, une phrase.", schema: .init(type: String.self)),
+                ]
+                if !positions.isEmpty {
+                    properties.append(.init(name: "position", description: "Où le placer, d'après les mots de la demande.", schema: .init(name: "Position", anyOf: positions)))
+                }
+                let content = try await session.respond(to: prompt, schema: GenerationSchema(root: .init(name: "Ajout", properties: properties), dependencies: [])).content
+                edits.explanation = try content.value(String.self, forProperty: "explication")
+                let typeTitle = try content.value(String.self, forProperty: "type")
+                var position: (before: Bool, title: String)?
+                if !positions.isEmpty {
+                    let chosen = try content.value(String.self, forProperty: "position")
+                    if let index = positions.firstIndex(of: chosen) {
+                        position = (index % 2 == 0, titles[index / 2])
+                    }
+                }
+                edits.added.append(.init(
+                    title: try content.value(String.self, forProperty: "titre"),
+                    kind: WorkflowBlockKind.allCases.first { $0.aiChoice == typeTitle } ?? .claude,
+                    detail: try content.value(String.self, forProperty: "consigne"),
+                    position: position
+                ))
+            case .supprimer, .desactiver, .reactiver:
+                guard !titles.isEmpty else {
+                    break
+                }
+                // One yes/no per block: asked for a list, the model returned the blocks it was not asked about.
+                var properties: [DynamicGenerationSchema.Property] = [
+                    .init(name: "explication", description: "Une phrase qui dit ce que tu changes, avec le titre exact de chaque bloc entre « ».", schema: .init(type: String.self)),
+                ]
+                let verb = switch intent {
+                case .supprimer: "supprimer"
+                case .desactiver: "désactiver"
+                default: "réactiver"
+                }
+                for (index, title) in titles.enumerated() {
+                    properties.append(.init(name: "bloc\(index + 1)", description: "Vrai si la demande veut \(verb) le bloc « \(title) », faux s'il doit rester tel quel.", schema: .init(type: Bool.self)))
+                }
+                let content = try await session.respond(to: prompt, schema: GenerationSchema(root: .init(name: "Blocs", properties: properties), dependencies: [])).content
+                edits.explanation = try content.value(String.self, forProperty: "explication")
+                // The sentence names the right blocks far more reliably than the yes/no answers do.
+                let quoted = Self.blocksQuoted(in: edits.explanation, among: titles)
+                let blocks = try quoted.isEmpty
+                    ? titles.indices.filter { try content.value(Bool.self, forProperty: "bloc\($0 + 1)") }.map { titles[$0] }
+                    : quoted
+                switch intent {
+                case .supprimer: edits.removed = blocks
+                case .desactiver: edits.disabled = blocks
+                default: edits.enabled = blocks
+                }
+            case .modifier:
+                guard !titles.isEmpty else {
+                    break
+                }
+                let root = DynamicGenerationSchema(name: "Modification", properties: [
+                    .init(name: "explication", description: "Une phrase qui dit ce que tu changes.", schema: .init(type: String.self)),
+                    .init(name: "bloc", description: "Le bloc dont parle la demande.", schema: .init(name: "Bloc", anyOf: titles)),
+                    .init(name: "nouveauTitre", description: "Son nouveau titre, ou vide pour le garder.", schema: .init(type: String.self)),
+                    .init(name: "nouvelleConsigne", description: "Sa nouvelle consigne ou commande, ou vide pour la garder.", schema: .init(type: String.self)),
+                ])
+                let content = try await session.respond(to: prompt, schema: GenerationSchema(root: root, dependencies: [])).content
+                edits.explanation = try content.value(String.self, forProperty: "explication")
+                edits.modified.append(.init(
+                    block: try content.value(String.self, forProperty: "bloc"),
+                    title: try content.value(String.self, forProperty: "nouveauTitre"),
+                    detail: try content.value(String.self, forProperty: "nouvelleConsigne")
+                ))
+            case .autre:
+                break
+            }
+            return WorkflowProposal(edits: edits, base: workflow)
+        } catch {
+            throw Self.explain(error)
+        }
+    }
+
+    /// The block titles written between « » in `text`, in the workflow's order.
+    private static func blocksQuoted(in text: String, among titles: [String]) -> [String] {
+        let quotes = text.components(separatedBy: "«").dropFirst().compactMap { $0.components(separatedBy: "»").first }
+            .map { Workflow.normalized($0) }
+        return titles.filter { quotes.contains(Workflow.normalized($0)) }
+    }
+
     private static func explain(_ error: Error) -> Error {
         guard let failure = error as? LanguageModelError else {
             return error
@@ -363,6 +471,146 @@ enum ProjectFiles {
                 }
                 .sorted { ($0.components(separatedBy: "/").count, $0) < ($1.components(separatedBy: "/").count, $1) }
         }.value
+    }
+}
+
+@Generable
+enum WorkflowIntentKind {
+    case ajouter
+    case supprimer
+    case modifier
+    case desactiver
+    case reactiver
+    case autre
+}
+
+@Generable
+struct WorkflowIntent {
+    @Guide(description: "Ajouter un bloc, supprimer des blocs, modifier le titre ou la consigne d'un bloc, désactiver ou réactiver des blocs, ou autre chose.")
+    var action: WorkflowIntentKind
+}
+
+/// What the local AI asked to change, in its own words, before it is applied.
+struct WorkflowEdits {
+    struct Added {
+        let title: String
+        let kind: WorkflowBlockKind
+        let detail: String
+        /// Before or after which block; nil puts it at the end.
+        let position: (before: Bool, title: String)?
+    }
+
+    struct Modified {
+        let block: String
+        let title: String
+        let detail: String
+    }
+
+    var explanation = ""
+    var added: [Added] = []
+    var removed: [String] = []
+    var modified: [Modified] = []
+    var disabled: [String] = []
+    var enabled: [String] = []
+}
+
+/// A change the local AI proposed, already applied to a copy of the workflow.
+struct WorkflowProposal {
+    let explanation: String
+    let result: Workflow
+    let added: Set<UUID>
+    let changed: Set<UUID>
+    let summary: [String]
+    let details: [String]
+
+    init(edits: WorkflowEdits, base: Workflow) {
+        var workflow = base
+        var added = Set<UUID>()
+        var changed = Set<UUID>()
+        var summary: [String] = []
+        var details: [String] = []
+
+        for item in edits.modified {
+            guard let block = workflow.blockNamed(item.block), let index = workflow.blocks.firstIndex(where: { $0.id == block.id }) else {
+                continue
+            }
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            var didChange = false
+            if !title.isEmpty, title != block.title {
+                workflow.blocks[index].title = title
+                didChange = true
+            }
+            if !detail.isEmpty, detail != block.detail {
+                workflow.blocks[index].detail = detail
+                details.append("\(block.kind.detailLabel) : « \(detail) »")
+                didChange = true
+            }
+            if didChange {
+                changed.insert(block.id)
+                summary.append(title.isEmpty || title == block.title ? "~ \(block.title) modifié" : "~ \(block.title) → \(title)")
+            }
+        }
+        for (names, disable) in [(edits.disabled, true), (edits.enabled, false)] {
+            for name in names {
+                guard let block = workflow.blockNamed(name), block.isDisabled != disable,
+                      let index = workflow.blocks.firstIndex(where: { $0.id == block.id }) else {
+                    continue
+                }
+                workflow.blocks[index].isDisabled = disable
+                changed.insert(block.id)
+                summary.append("~ \(block.title) \(disable ? "désactivé" : "réactivé")")
+            }
+        }
+        for name in edits.removed {
+            guard let block = workflow.blockNamed(name) else {
+                continue
+            }
+            workflow.remove(block.id)
+            changed.remove(block.id)
+            summary.append("− \(block.title)")
+        }
+        for item in edits.added {
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else {
+                continue
+            }
+            let block = WorkflowBlock(kind: item.kind, title: title, detail: item.detail.trimmingCharacters(in: .whitespacesAndNewlines))
+            if let position = item.position, let anchor = workflow.blockNamed(position.title) {
+                if position.before {
+                    workflow.insert(block, before: anchor.id)
+                } else {
+                    workflow.insert(block, after: anchor.id)
+                }
+            } else if let last = workflow.orderedBlocks.last {
+                workflow.insert(block, after: last.id)
+            } else {
+                workflow.blocks.append(block)
+            }
+            added.insert(block.id)
+            summary.append("+ \(title) (\(item.kind.title))")
+            if !block.detail.isEmpty {
+                details.append("\(block.kind.detailLabel) : « \(block.detail) »")
+            }
+        }
+
+        // A graph still in the tidy rows stays tidy; one the user arranged by hand keeps its places.
+        var tidy = base
+        tidy.arrange()
+        if tidy.blocks.map(\.origin) == base.blocks.map(\.origin) {
+            workflow.arrange()
+        }
+
+        explanation = edits.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+        result = workflow
+        self.added = added
+        self.changed = changed
+        self.summary = summary
+        self.details = details
+    }
+
+    var isEmpty: Bool {
+        summary.isEmpty
     }
 }
 

@@ -5,12 +5,14 @@ enum ProjectSheetTab: String, Hashable, CaseIterable {
     case rules
     case journal
     case sessions
+    case workflow
 
     var title: String {
         switch self {
         case .rules: "Règles"
         case .journal: "Journal"
         case .sessions: "Sessions"
+        case .workflow: "Workflow"
         }
     }
 }
@@ -70,6 +72,8 @@ struct ProjectSheet: View {
                 JournalTab(repositoryPath: repositoryPath, accent: style.color)
             case .sessions:
                 SessionsTab(repositoryPath: repositoryPath, projectName: name, sessions: sessions, accent: style.color)
+            case .workflow:
+                WorkflowTab(repositoryPath: repositoryPath, accent: style.color)
             }
         }
         .padding(30)
@@ -432,6 +436,67 @@ private struct RulesTab: View {
 }
 
 // MARK: Sessions
+
+// MARK: Workflow
+
+/// The project's workflow at a glance, and the door to its editor.
+private struct WorkflowTab: View {
+    @Environment(\.openWindow) private var openWindow
+    let repositoryPath: String
+    let accent: Color
+    @State private var workflow: Workflow?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let workflow {
+                Text(workflow.name)
+                    .font(Theme.rounded(20, weight: .heavy))
+                FlowLayout(spacing: 8) {
+                    ForEach(Array(workflow.orderedBlocks.enumerated()), id: \.element.id) { index, block in
+                        HStack(spacing: 7) {
+                            if index > 0 {
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                            WorkflowKindTile(kind: block.kind, size: 18)
+                            Text(block.title)
+                                .foregroundStyle(block.isDisabled ? Theme.secondaryText : .primary)
+                                .strikethrough(block.isDisabled)
+                        }
+                        .font(.system(size: 13))
+                    }
+                }
+                Text("Kōbō ne fait pas encore tourner le workflow tout seul : pour l'instant, il le décrit et le garde dans workflow.json, à la racine du projet.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.secondaryText)
+            } else {
+                Text("Pas encore de workflow")
+                    .font(Theme.rounded(20, weight: .heavy))
+                Text("Un workflow décrit comment une idée devient du code livré : les étapes de Claude, ce que vérifie Kōbō, et quand il attend ton feu vert. L'éditeur propose des modèles pour démarrer.")
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                openWindow(value: WorkflowReference(repositoryPath: repositoryPath))
+            } label: {
+                Text(workflow == nil ? "Créer un workflow" : "Ouvrir l'éditeur")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(accent, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task { workflow = WorkflowDocument.read(in: repositoryPath) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            workflow = WorkflowDocument.read(in: repositoryPath)
+        }
+    }
+}
 
 private struct SessionsTab: View {
     @Environment(SessionStore.self) private var store

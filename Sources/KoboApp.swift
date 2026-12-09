@@ -48,6 +48,18 @@ struct KoboApp: App {
         }
         .defaultSize(width: 1400, height: 900)
         .handlesExternalEvents(matching: [])
+
+        WindowGroup("Workflow", for: WorkflowReference.self) { $reference in
+            if let reference {
+                WorkflowWindow(reference: reference)
+                    .environment(store)
+                    .frame(minWidth: 1000, minHeight: 600)
+                    .preferredColorScheme(.dark)
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1440, height: 900)
+        .handlesExternalEvents(matching: [])
     }
 }
 

@@ -1,0 +1,452 @@
+import Foundation
+import Observation
+
+/// What a block of a workflow does.
+enum WorkflowBlockKind: String, Codable, CaseIterable, Identifiable {
+    case trigger
+    case claude
+    case localAI
+    case check
+    case human
+    case action
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .trigger: "Déclencheur"
+        case .claude: "Étape Claude"
+        case .localAI: "IA locale"
+        case .check: "Contrôle"
+        case .human: "Toi"
+        case .action: "Action"
+        }
+    }
+
+    var color: UInt32 {
+        switch self {
+        case .trigger: 0xF7E27A
+        case .claude: 0xECECEC
+        case .localAI: 0xC9C8FF
+        case .check: 0x3CC8A0
+        case .human: 0xFF8FB1
+        case .action: 0x8E8E93
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .trigger: "bolt.fill"
+        case .claude: "sparkle"
+        case .localAI: "sparkles"
+        case .check: "checkmark"
+        case .human: "person.fill"
+        case .action: "gearshape.fill"
+        }
+    }
+
+    /// What the block's detail holds, as the label of its field.
+    var detailLabel: String {
+        switch self {
+        case .trigger: "Quand"
+        case .claude, .localAI: "Consigne"
+        case .check, .action: "Commande"
+        case .human: "Ce que tu valides"
+        }
+    }
+
+    var defaultTitle: String {
+        switch self {
+        case .trigger: "Quand…"
+        case .claude: "Étape Claude"
+        case .localAI: "IA locale"
+        case .check: "Contrôle"
+        case .human: "Valider"
+        case .action: "Action"
+        }
+    }
+}
+
+struct WorkflowBlock: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var kind: WorkflowBlockKind
+    var title: String
+    var detail: String
+    var x: Double = 0
+    var y: Double = 0
+    var isDisabled = false
+
+    static let size = CGSize(width: 170, height: 66)
+
+    var origin: CGPoint {
+        get { CGPoint(x: x, y: y) }
+        set { x = newValue.x; y = newValue.y }
+    }
+
+    var frame: CGRect {
+        CGRect(origin: origin, size: Self.size)
+    }
+}
+
+/// An arrow between two blocks: the next step, or where to go back when a check fails.
+struct WorkflowLink: Codable, Identifiable, Hashable {
+    var from: UUID
+    var to: UUID
+    var onFailure = false
+    /// How many tries before giving up, for a failure link.
+    var retries = 3
+
+    var id: String { "\(from.uuidString)>\(to.uuidString)\(onFailure ? "!" : "")" }
+}
+
+/// A project's workflow, kept as workflow.json at the root of the repository.
+struct Workflow: Codable, Equatable {
+    var name: String
+    var blocks: [WorkflowBlock] = []
+    var links: [WorkflowLink] = []
+
+    func block(_ id: UUID) -> WorkflowBlock? {
+        blocks.first { $0.id == id }
+    }
+
+    func next(of id: UUID) -> [UUID] {
+        links.filter { $0.from == id && !$0.onFailure }.map(\.to)
+    }
+
+    func previous(of id: UUID) -> [UUID] {
+        links.filter { $0.to == id && !$0.onFailure }.map(\.from)
+    }
+
+    /// The blocks in the order they run: from the blocks nothing leads to, along the next-step links,
+    /// then any block left out.
+    var orderedBlocks: [WorkflowBlock] {
+        var seen = Set<UUID>()
+        var order: [WorkflowBlock] = []
+        let starts = blocks.filter { previous(of: $0.id).isEmpty }
+        var queue = starts.map(\.id)
+        while !queue.isEmpty {
+            let id = queue.removeFirst()
+            guard seen.insert(id).inserted, let block = block(id) else {
+                continue
+            }
+            order.append(block)
+            queue.insert(contentsOf: next(of: id), at: 0)
+        }
+        order += blocks.filter { !seen.contains($0.id) }
+        return order
+    }
+
+    /// Lays the blocks out like the mockup: rows of four that turn back on themselves.
+    mutating func arrange() {
+        let perRow = 4
+        let stepX: Double = 220
+        let stepY: Double = 190
+        for (index, block) in orderedBlocks.enumerated() {
+            let row = index / perRow
+            var column = index % perRow
+            if row % 2 == 1 {
+                column = perRow - 1 - column
+            }
+            guard let position = blocks.firstIndex(where: { $0.id == block.id }) else {
+                continue
+            }
+            blocks[position].x = 40 + Double(column) * stepX
+            blocks[position].y = 60 + Double(row) * stepY
+        }
+    }
+
+    mutating func remove(_ id: UUID) {
+        let before = previous(of: id)
+        let after = next(of: id)
+        blocks.removeAll { $0.id == id }
+        links.removeAll { $0.from == id || $0.to == id }
+        // Keep the chain whole: what led to the block now leads to what came after it.
+        for from in before {
+            for to in after where !links.contains(where: { $0.from == from && $0.to == to && !$0.onFailure }) {
+                links.append(WorkflowLink(from: from, to: to))
+            }
+        }
+    }
+
+    /// Puts `block` right after `anchor`, between it and its next steps.
+    mutating func insert(_ block: WorkflowBlock, after anchor: UUID) {
+        var block = block
+        let following = next(of: anchor)
+        links.removeAll { $0.from == anchor && !$0.onFailure }
+        links.append(WorkflowLink(from: anchor, to: block.id))
+        for to in following {
+            links.append(WorkflowLink(from: block.id, to: to))
+        }
+        if let anchorBlock = self.block(anchor) {
+            block.origin = CGPoint(x: anchorBlock.x + 40, y: anchorBlock.y + 100)
+        }
+        blocks.append(block)
+    }
+
+    /// Puts `block` right before `anchor`.
+    mutating func insert(_ block: WorkflowBlock, before anchor: UUID) {
+        let previous = previous(of: anchor)
+        if let first = previous.first {
+            insert(block, after: first)
+            return
+        }
+        var block = block
+        if let anchorBlock = self.block(anchor) {
+            block.origin = CGPoint(x: anchorBlock.x - 40, y: anchorBlock.y + 100)
+        }
+        blocks.append(block)
+        links.append(WorkflowLink(from: block.id, to: anchor))
+    }
+
+    /// The block whose title is closest to what the AI named, if any.
+    func blockNamed(_ name: String) -> WorkflowBlock? {
+        let wanted = Self.normalized(name)
+        guard !wanted.isEmpty else {
+            return nil
+        }
+        return blocks.first { Self.normalized($0.title) == wanted }
+            ?? blocks.first { Self.normalized($0.title).contains(wanted) || wanted.contains(Self.normalized($0.title)) }
+    }
+
+    static func normalized(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// The text the local AI reads: one numbered line per block, in running order.
+    var description: String {
+        orderedBlocks.enumerated().map { index, block in
+            var line = "\(index + 1). « \(block.title) » (\(block.kind.title))"
+            if !block.detail.isEmpty {
+                line += " — \(block.detail)"
+            }
+            if block.isDisabled {
+                line += " [désactivé]"
+            }
+            for link in links where link.from == block.id && link.onFailure {
+                if let target = self.block(link.to) {
+                    line += " ; en cas d'échec, retour à « \(target.title) » (\(link.retries) essais max)"
+                }
+            }
+            return line
+        }.joined(separator: "\n")
+    }
+}
+
+// MARK: Templates
+
+enum WorkflowTemplate: String, CaseIterable, Identifiable {
+    case ideaToDelivery
+    case specKit
+    case bugFix
+    case release
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ideaToDelivery: "De l'idée à la livraison"
+        case .specKit: "Cycle spec-kit"
+        case .bugFix: "Correction de bug"
+        case .release: "Sortie d'une version"
+        }
+    }
+
+    func make() -> Workflow {
+        typealias Step = (WorkflowBlockKind, String, String)
+        let steps: [Step]
+        var failure: (from: Int, to: Int)?
+        switch self {
+        case .ideaToDelivery:
+            steps = [
+                (.trigger, "Idée lancée", "Quand une idée du projet est lancée"),
+                (.localAI, "Consigne", "Écris la consigne à partir de l'idée"),
+                (.claude, "Planifier", "Propose un plan, sans coder"),
+                (.human, "Valider le plan", "Le plan proposé"),
+                (.claude, "Coder", "Code le plan dans une copie de travail"),
+                (.check, "Tests OK ?", "Lancer les tests du projet"),
+                (.human, "Valider la fusion", "Le diff, via Island"),
+                (.action, "Fusion + journal", "git merge"),
+            ]
+            failure = (5, 4)
+        case .specKit:
+            steps = [
+                (.trigger, "Nouvelle fonctionnalité", "Quand tu décris une fonctionnalité"),
+                (.claude, "Spécifier", "/speckit.specify"),
+                (.claude, "Clarifier", "/speckit.clarify"),
+                (.human, "Valider la spec", "La spécification"),
+                (.claude, "Planifier", "/speckit.plan"),
+                (.claude, "Découper", "/speckit.tasks"),
+                (.claude, "Implémenter", "/speckit.implement"),
+                (.check, "Tests OK ?", "Lancer les tests du projet"),
+                (.human, "Valider la fusion", "Le diff, via Island"),
+            ]
+            failure = (7, 6)
+        case .bugFix:
+            steps = [
+                (.trigger, "Bug signalé", "Quand tu décris un bug"),
+                (.claude, "Reproduire", "Écris un test qui échoue à cause du bug"),
+                (.claude, "Corriger", "Corrige le bug sans toucher au reste"),
+                (.check, "Test OK ?", "Lancer les tests du projet"),
+                (.claude, "Relecture", "Relis le diff, signale les problèmes, ne modifie rien"),
+                (.human, "Valider", "La correction"),
+                (.action, "Fusion", "git merge"),
+            ]
+            failure = (3, 2)
+        case .release:
+            steps = [
+                (.trigger, "Avant une version", "Quand tu prépares une version"),
+                (.check, "Tests OK ?", "Lancer les tests du projet"),
+                (.localAI, "Notes de version", "Résume le journal depuis la dernière version"),
+                (.human, "Valider les notes", "Les notes de version"),
+                (.action, "Tag de version", "git tag"),
+                (.action, "Pousser le tag", "git push --tags"),
+            ]
+        }
+        var workflow = Workflow(name: title)
+        workflow.blocks = steps.map { WorkflowBlock(kind: $0.0, title: $0.1, detail: $0.2) }
+        for index in workflow.blocks.indices.dropLast() {
+            workflow.links.append(WorkflowLink(from: workflow.blocks[index].id, to: workflow.blocks[index + 1].id))
+        }
+        if let failure {
+            workflow.links.append(WorkflowLink(from: workflow.blocks[failure.from].id, to: workflow.blocks[failure.to].id, onFailure: true))
+        }
+        workflow.arrange()
+        return workflow
+    }
+}
+
+// MARK: Document
+
+/// The workflow of one repository, saved to its workflow.json as it is edited, with undo.
+@Observable
+@MainActor
+final class WorkflowDocument {
+    let repositoryPath: String
+    private(set) var workflow: Workflow?
+    private(set) var loadError: String?
+    private var undoStack: [Workflow?] = []
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+    init(repositoryPath: String) {
+        self.repositoryPath = repositoryPath
+        load()
+    }
+
+    var fileURL: URL {
+        URL(fileURLWithPath: repositoryPath).appending(path: "workflow.json")
+    }
+
+    /// The workflow saved in a repository, read without keeping a document open.
+    static func read(in repositoryPath: String) -> Workflow? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: repositoryPath).appending(path: "workflow.json")) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(Workflow.self, from: data)
+    }
+
+    static func exists(in repositoryPath: String) -> Bool {
+        FileManager.default.fileExists(atPath: URL(fileURLWithPath: repositoryPath).appending(path: "workflow.json").path)
+    }
+
+    var canUndo: Bool {
+        !undoStack.isEmpty
+    }
+
+    func load() {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            workflow = nil
+            return
+        }
+        do {
+            workflow = try JSONDecoder().decode(Workflow.self, from: data)
+            loadError = nil
+        } catch {
+            loadError = "workflow.json n'a pas pu être lu : \(error.localizedDescription)"
+        }
+    }
+
+    /// Changes the workflow; `undoable: false` for the many small steps of a drag, recorded once at its start.
+    func update(undoable: Bool = true, _ change: (inout Workflow) -> Void) {
+        guard var current = workflow else {
+            return
+        }
+        if undoable {
+            recordUndo()
+        }
+        change(&current)
+        workflow = current
+        scheduleSave()
+    }
+
+    func replace(with workflow: Workflow) {
+        recordUndo()
+        self.workflow = workflow
+        scheduleSave()
+    }
+
+    func recordUndo() {
+        if let last = undoStack.last, last == workflow {
+            return
+        }
+        undoStack.append(workflow)
+        if undoStack.count > 60 {
+            undoStack.removeFirst()
+        }
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else {
+            return
+        }
+        workflow = previous
+        if previous == nil {
+            try? FileManager.default.removeItem(at: fileURL)
+        } else {
+            scheduleSave()
+        }
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else {
+                return
+            }
+            self?.save()
+        }
+    }
+
+    func save() {
+        guard let workflow else {
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        if let data = try? encoder.encode(workflow) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+}
+
+/// Which project's workflow a window edits.
+struct WorkflowReference: Hashable, Codable {
+    let repositoryPath: String
+}
+
+extension WorkflowBlockKind {
+    /// The type as the local AI picks it, with a hint of what goes there.
+    var aiChoice: String {
+        switch self {
+        case .trigger: "Déclencheur (ce qui lance le workflow)"
+        case .claude: "Étape Claude (Claude Code fait un travail)"
+        case .localAI: "IA locale (un petit texte écrit sur le Mac)"
+        case .check: "Contrôle (une vérification qui réussit ou échoue)"
+        case .human: "Toi (tu valides)"
+        case .action: "Action (une commande ou une notification)"
+        }
+    }
+}
