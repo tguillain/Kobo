@@ -43,11 +43,12 @@ final class ToileLayout {
 
     private(set) var positions: [String: CGPoint]
     var offset: CGSize {
-        didSet { saveViewport() }
+        didSet { scheduleViewportSave() }
     }
     var scale: CGFloat {
-        didSet { saveViewport() }
+        didSet { scheduleViewportSave() }
     }
+    @ObservationIgnored private var viewportSave: Task<Void, Never>?
 
     /// Set while the canvas is tidied: the groups are drawn compact, in a grid.
     private(set) var arrangement: ToileArrangement?
@@ -164,6 +165,17 @@ final class ToileLayout {
 
     private func save() {
         UserDefaults.standard.set(positions.mapValues { [$0.x, $0.y] }, forKey: Self.positionsKey)
+    }
+
+    /// Moving and zooming change the view many times a second: it is written once the canvas stops.
+    private func scheduleViewportSave() {
+        viewportSave?.cancel()
+        viewportSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled {
+                self?.saveViewport()
+            }
+        }
     }
 
     private func saveViewport() {

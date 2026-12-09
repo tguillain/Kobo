@@ -452,24 +452,8 @@ private struct ToileSurface: View {
                     .contentShape(.rect)
                     .gesture(panGesture)
 
-                ZStack(alignment: .topLeading) {
-                    if !store.ideas.pending(in: nil).isEmpty {
-                        let position = layout.position(of: ToileLayout.looseIdeasKey, among: keys)
-                        LooseIdeasColumn(onMove: { moveGroup(ToileLayout.looseIdeasKey, by: $0, ended: $1) })
-                            .measuredSize(ToileLayout.looseIdeasKey)
-                            .offset(x: position.x, y: position.y)
-                    }
-                    ForEach(store.projects) { project in
-                        let position = layout.position(of: project.path, among: keys)
-                        ProjectColumn(
-                            project: project,
-                            onOpen: { onOpenProject(project.path) },
-                            onMove: { moveGroup(project.path, by: $0, ended: $1) }
-                        )
-                        .measuredSize(project.path)
-                        .offset(x: position.x, y: position.y)
-                    }
-                }
+                GroupsLayer(keys: keys, onOpenProject: onOpenProject, onMove: moveGroup)
+                    .equatable()
                 .onPreferenceChange(GroupSizes.self) { groupSizes = $0 }
                 .scaleEffect(layout.scale, anchor: .topLeading)
                 .offset(layout.offset)
@@ -563,7 +547,7 @@ private struct ToileSurface: View {
     }
 
     /// Moves a whole group by a drag on its header; the translation is in screen points, so it is divided by the zoom.
-    private func moveGroup(_ key: String, by translation: CGSize, ended: Bool) {
+    private func moveGroup(_ key: String, _ translation: CGSize, _ ended: Bool) {
         let layout = store.layout
         let start = moveStart?.key == key ? moveStart!.position : layout.position(of: key, among: groupKeys)
         if moveStart?.key != key {
@@ -637,6 +621,41 @@ private struct ToileSurface: View {
         .buttonStyle(.plain)
         .padding(4)
         .background(Theme.floating, in: .rect(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// The projects and loose ideas at their places. It reads neither the zoom nor the scroll position, and compares
+/// equal while the groups are the same, so moving or zooming the canvas doesn't redraw every card at each step.
+private struct GroupsLayer: @MainActor View, @MainActor Equatable {
+    @Environment(SessionStore.self) private var store
+    let keys: [String]
+    let onOpenProject: (String) -> Void
+    let onMove: (String, CGSize, Bool) -> Void
+
+    static func == (lhs: GroupsLayer, rhs: GroupsLayer) -> Bool {
+        lhs.keys == rhs.keys
+    }
+
+    var body: some View {
+        let layout = store.layout
+        ZStack(alignment: .topLeading) {
+            if !store.ideas.pending(in: nil).isEmpty {
+                let position = layout.position(of: ToileLayout.looseIdeasKey, among: keys)
+                LooseIdeasColumn(onMove: { onMove(ToileLayout.looseIdeasKey, $0, $1) })
+                    .measuredSize(ToileLayout.looseIdeasKey)
+                    .offset(x: position.x, y: position.y)
+            }
+            ForEach(store.projects) { project in
+                let position = layout.position(of: project.path, among: keys)
+                ProjectColumn(
+                    project: project,
+                    onOpen: { onOpenProject(project.path) },
+                    onMove: { onMove(project.path, $0, $1) }
+                )
+                .measuredSize(project.path)
+                .offset(x: position.x, y: position.y)
+            }
+        }
     }
 }
 
@@ -899,6 +918,7 @@ private struct SessionCard: View {
                             .font(.system(size: isAwake ? 14 : 13, weight: .semibold))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         details(state: state, color: style.color)
                     }
                     Spacer(minLength: 0)
@@ -947,6 +967,7 @@ private struct SessionCard: View {
                     .foregroundStyle(Color(hex: 0x18181A))
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(.white, in: UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 3, bottomTrailingRadius: 12, topTrailingRadius: 12, style: .continuous))
@@ -1181,3 +1202,4 @@ private struct ProjectSheetOverlay: View {
         }
     }
 }
+
