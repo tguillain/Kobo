@@ -475,6 +475,11 @@ private struct WorkflowTab: View {
                         .font(.system(size: 13))
                     }
                 }
+                if let trigger = workflow.trigger, trigger.startMode != .manual {
+                    Label("Part tout seul : \(trigger.startSummary.lowercased()), quand Kōbō est ouvert.", systemImage: "clock.arrow.circlepath")
+                        .font(.callout)
+                        .foregroundStyle(Theme.secondaryText)
+                }
                 if let run = store.latestRun(in: repositoryPath) {
                     WorkflowRunBar(run: run)
                 } else {

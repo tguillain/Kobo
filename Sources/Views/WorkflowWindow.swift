@@ -716,6 +716,9 @@ private struct WorkflowBlockCard: View {
             if block.isDisabled {
                 return "désactivé"
             }
+            if block.kind == .trigger, block.startMode != .manual {
+                return block.startCardSummary
+            }
             return block.detail.isEmpty ? block.kind.title : block.detail
         }
     }
@@ -789,6 +792,9 @@ private struct WorkflowBlockInspector: View {
                         .padding(8)
                         .background(Theme.raised, in: .rect(cornerRadius: 8))
                 }
+                if block.kind == .trigger {
+                    startSettings(block)
+                }
                 Toggle("Désactivé", isOn: binding(\.isDisabled))
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -833,6 +839,78 @@ private struct WorkflowBlockInspector: View {
             .frame(width: 320)
             .onAppear { document.recordUndo() }
         }
+    }
+
+    /// How the workflow starts: by hand, or by itself while Kōbō runs.
+    private func startSettings(_ block: WorkflowBlock) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("DÉMARRAGE")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+            Picker("Démarrage", selection: Binding(
+                get: { block.startMode },
+                set: { mode in
+                    document.update { workflow in
+                        if let index = workflow.blocks.firstIndex(where: { $0.id == blockID }) {
+                            workflow.blocks[index].start = mode == .manual ? nil : mode
+                        }
+                    }
+                }
+            )) {
+                ForEach(WorkflowStart.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            switch block.startMode {
+            case .daily:
+                HStack(spacing: 12) {
+                    DatePicker("Heure", selection: Binding(
+                        get: {
+                            let minutes = block.startMinutes ?? 9 * 60
+                            return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+                        },
+                        set: { date in
+                            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                            document.update(undoable: false) { workflow in
+                                if let index = workflow.blocks.firstIndex(where: { $0.id == blockID }) {
+                                    workflow.blocks[index].startMinutes = (parts.hour ?? 9) * 60 + (parts.minute ?? 0)
+                                }
+                            }
+                        }
+                    ), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    Toggle("En semaine seulement", isOn: Binding(
+                        get: { block.weekdaysOnly == true },
+                        set: { value in
+                            document.update { workflow in
+                                if let index = workflow.blocks.firstIndex(where: { $0.id == blockID }) {
+                                    workflow.blocks[index].weekdaysOnly = value
+                                }
+                            }
+                        }
+                    ))
+                    .toggleStyle(.checkbox)
+                }
+            case .commit:
+                note("Part quand un nouveau commit arrive sur la branche du projet, sauf les fusions faites par un workflow.")
+            case .sessionEnd:
+                note("Part quand une session du projet finit de répondre, sauf la session du workflow lui-même.")
+            case .manual:
+                EmptyView()
+            }
+            if block.startMode != .manual {
+                note("Seulement quand Kōbō est ouvert. Jamais deux exécutions en même temps.")
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(Theme.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func linkRow(_ link: WorkflowLink, target: String, canFail: Bool) -> some View {

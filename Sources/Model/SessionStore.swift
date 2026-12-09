@@ -16,6 +16,7 @@ final class SessionStore {
     let ideas = IdeaBoard()
     let layout = ToileLayout()
     let ai = LocalAI()
+    @ObservationIgnored private(set) lazy var triggers = WorkflowTriggers(store: self)
 
     var showClaudeDesktopSessions: Bool {
         didSet {
@@ -51,6 +52,7 @@ final class SessionStore {
         guard refreshTask == nil else {
             return
         }
+        triggers.start()
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -64,6 +66,7 @@ final class SessionStore {
         sessions = scanned
         now = Date()
         hasScanned = true
+        triggers.sessionsScanned(scanned)
     }
 
     var visibleSessions: [SessionSummary] {
@@ -101,7 +104,7 @@ final class SessionStore {
             return nil
         }
         let request = idea.preparation?.prompt ?? idea.text
-        if let workflow = WorkflowDocument.read(in: projectPath), workflow.blocks.contains(where: { !$0.isDisabled && $0.kind != .trigger }) {
+        if let workflow = WorkflowDocument.read(in: projectPath), workflow.hasSteps {
             let run = startRun(of: workflow, request: request, in: projectPath)
             if let id = run.sessionID {
                 ideas.update(idea.id) { $0.sessionID = id }

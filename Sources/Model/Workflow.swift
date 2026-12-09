@@ -67,6 +67,25 @@ enum WorkflowBlockKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// How a workflow starts: by hand, or by itself on an event Kōbō watches while it runs.
+enum WorkflowStart: String, Codable, CaseIterable, Identifiable {
+    case manual
+    case daily
+    case commit
+    case sessionEnd
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .manual: "À la main"
+        case .daily: "Chaque jour"
+        case .commit: "À chaque commit"
+        case .sessionEnd: "Quand une session finit"
+        }
+    }
+}
+
 struct WorkflowBlock: Codable, Identifiable, Hashable {
     var id = UUID()
     var kind: WorkflowBlockKind
@@ -75,6 +94,41 @@ struct WorkflowBlock: Codable, Identifiable, Hashable {
     var x: Double = 0
     var y: Double = 0
     var isDisabled = false
+    /// For a trigger: how the workflow starts, by hand when nil. Optional so older workflow.json files still read.
+    var start: WorkflowStart?
+    /// For a daily start: the time, in minutes after midnight.
+    var startMinutes: Int?
+    var weekdaysOnly: Bool?
+
+    var startMode: WorkflowStart {
+        start ?? .manual
+    }
+
+    /// What fits under the trigger's title on its card.
+    var startCardSummary: String {
+        switch startMode {
+        case .daily:
+            let minutes = startMinutes ?? 9 * 60
+            let time = String(format: "%d:%02d", minutes / 60, minutes % 60)
+            return weekdaysOnly == true ? "En semaine, \(time)" : "Quotidien, \(time)"
+        case .sessionEnd:
+            return "Fin de session"
+        case .manual, .commit:
+            return startMode.title
+        }
+    }
+
+    /// « Chaque jour à 9:00 », « En semaine à 9:00 », « À chaque commit »…
+    var startSummary: String {
+        switch startMode {
+        case .daily:
+            let minutes = startMinutes ?? 9 * 60
+            let time = String(format: "%d:%02d", minutes / 60, minutes % 60)
+            return weekdaysOnly == true ? "En semaine à \(time)" : "Chaque jour à \(time)"
+        case .manual, .commit, .sessionEnd:
+            return startMode.title
+        }
+    }
 
     static let size = CGSize(width: 170, height: 66)
 
@@ -107,6 +161,16 @@ struct Workflow: Codable, Equatable {
 
     func block(_ id: UUID) -> WorkflowBlock? {
         blocks.first { $0.id == id }
+    }
+
+    /// The trigger that starts the workflow: the first one in running order that isn't turned off.
+    var trigger: WorkflowBlock? {
+        orderedBlocks.first { $0.kind == .trigger && !$0.isDisabled }
+    }
+
+    /// The workflow has steps to run, not just its trigger.
+    var hasSteps: Bool {
+        blocks.contains { !$0.isDisabled && $0.kind != .trigger }
     }
 
     func next(of id: UUID) -> [UUID] {
