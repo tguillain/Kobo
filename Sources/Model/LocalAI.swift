@@ -148,6 +148,131 @@ final class LocalAI {
         try await session.respond(to: prompt).content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // MARK: Idées en vrac
+
+    /// A theme the AI found among the loose ideas, with the ideas it holds.
+    struct IdeaGroup: Hashable, Codable {
+        let title: String
+        let ideaIDs: [UUID]
+    }
+
+    private static let ideaGroupsKey = "aiIdeaGroups"
+
+    /// The last grouping of the loose ideas, kept until it is undone; nil shows them as a plain list.
+    private(set) var ideaGroups: [IdeaGroup]? = UserDefaults.standard.data(forKey: LocalAI.ideaGroupsKey)
+        .flatMap { try? JSONDecoder().decode([IdeaGroup].self, from: $0) } {
+        didSet {
+            if let ideaGroups, let data = try? JSONEncoder().encode(ideaGroups) {
+                UserDefaults.standard.set(data, forKey: Self.ideaGroupsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.ideaGroupsKey)
+            }
+        }
+    }
+
+    @ObservationIgnored private var groupCache: (key: String, groups: [IdeaGroup])?
+
+    /// Groups the loose ideas and keeps the result for the canvas. `fresh` asks for another try
+    /// rather than the same answer again.
+    func groupLooseIdeas(_ ideas: [Idea], fresh: Bool = false) async throws {
+        if fresh {
+            groupCache = nil
+        }
+        ideaGroups = try await group(ideas)
+    }
+
+    func ungroupLooseIdeas() {
+        ideaGroups = nil
+    }
+
+    /// Sorts loose ideas into a few named themes. Every idea lands in exactly one group;
+    /// the ones the model forgets go under « Autres ».
+    func group(_ ideas: [Idea]) async throws -> [IdeaGroup] {
+        let key = Self.groupKey(ideas)
+        if let cache = groupCache, cache.key == key {
+            return cache.groups
+        }
+        let list = ideas.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
+        let titles: [String]
+        let choices: [(number: Int, theme: String)]
+        do {
+            // First the themes, then each idea placed into one of them: a closed choice keeps
+            // the model from inventing a new theme per idea.
+            let proposer = LanguageModelSession(instructions: """
+                Tu regroupes les idées d'un développeur. Note d'abord le sujet de chaque idée, \
+                puis propose de deux à quatre thèmes : un thème réunit au moins deux idées au sujet proche \
+                (par exemple deux jeux, deux idées sur l'apparence, deux idées sur les captures d'écran). \
+                Titres courts en français, un à trois mots, au pluriel si possible. \
+                Pas de thème fourre-tout comme « Outils », « Applications » ou « Divers ».
+                """)
+            let proposed = try await proposer.respond(to: "Idées :\n\(list)", generating: IdeaThemeTitles.self).content.titres
+            var seen = Set<String>()
+            titles = proposed
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && $0.lowercased() != "autres" && seen.insert($0.lowercased()).inserted }
+            guard !titles.isEmpty else {
+                return [IdeaGroup(title: "Autres", ideaIDs: ideas.map(\.id))]
+            }
+            let sorter = LanguageModelSession(instructions: """
+                Tu ranges chaque idée dans le thème qui lui correspond le mieux. \
+                Choisis « Autres » seulement si l'idée n'a vraiment rien à voir avec aucun thème.
+                """)
+            let schema = try Self.placementSchema(themes: titles + ["Autres"])
+            let content = try await sorter.respond(
+                to: "Thèmes : \(titles.joined(separator: ", ")), Autres\n\nIdées :\n\(list)",
+                schema: schema
+            ).content
+            choices = try content.value([GeneratedContent].self, forProperty: "idees").map {
+                (try $0.value(Int.self, forProperty: "numero"), try $0.value(String.self, forProperty: "theme"))
+            }
+        } catch {
+            throw Self.explain(error)
+        }
+        var byTheme: [String: [UUID]] = [:]
+        var placed = Set<Int>()
+        for choice in choices where (1...ideas.count).contains(choice.number) && placed.insert(choice.number).inserted {
+            byTheme[choice.theme, default: []].append(ideas[choice.number - 1].id)
+        }
+        var groups: [IdeaGroup] = []
+        var others = byTheme["Autres"] ?? []
+        for theme in titles {
+            let ids = byTheme[theme] ?? []
+            if ids.count > 1 {
+                groups.append(IdeaGroup(title: theme, ideaIDs: ids))
+            } else {
+                others += ids
+            }
+        }
+        others += ideas.indices.filter { !placed.contains($0 + 1) }.map { ideas[$0].id }
+        if !others.isEmpty {
+            groups.append(IdeaGroup(title: "Autres", ideaIDs: others))
+        }
+        groupCache = (key, groups)
+        return groups
+    }
+
+    /// One entry per idea: its number and a theme picked from `themes` only.
+    private static func placementSchema(themes: [String]) throws -> GenerationSchema {
+        let entry = DynamicGenerationSchema(
+            name: "Placement",
+            properties: [
+                .init(name: "numero", description: "Le numéro de l'idée.", schema: DynamicGenerationSchema(type: Int.self)),
+                .init(name: "theme", description: "Son thème.", schema: DynamicGenerationSchema(name: "Theme", anyOf: themes)),
+            ]
+        )
+        let root = DynamicGenerationSchema(
+            name: "Rangement",
+            properties: [
+                .init(name: "idees", description: "Une entrée par idée, dans l'ordre.", schema: DynamicGenerationSchema(arrayOf: entry)),
+            ]
+        )
+        return try GenerationSchema(root: root, dependencies: [])
+    }
+
+    private static func groupKey(_ ideas: [Idea]) -> String {
+        ideas.map { "\($0.id.uuidString):\($0.text)" }.sorted().joined(separator: "|")
+    }
+
     // MARK: Idées
 
     /// Turns a short idea into a request Claude can act on, with the files it will likely touch among `files`.
@@ -239,6 +364,14 @@ enum ProjectFiles {
                 .sorted { ($0.components(separatedBy: "/").count, $0) < ($1.components(separatedBy: "/").count, $1) }
         }.value
     }
+}
+
+@Generable
+struct IdeaThemeTitles {
+    @Guide(description: "Pour chaque idée, dans l'ordre, son sujet en quelques mots (ce dont elle parle vraiment).")
+    var sujets: [String]
+    @Guide(description: "Deux à quatre titres de thèmes qui regroupent des sujets proches.", .count(2...4))
+    var titres: [String]
 }
 
 @Generable

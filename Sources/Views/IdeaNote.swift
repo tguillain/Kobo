@@ -264,6 +264,10 @@ struct LooseIdeasColumn: View {
     let onMove: (CGSize, Bool) -> Void
     @State private var isTargeted = false
 
+    private var ideas: [Idea] {
+        store.ideas.pending(in: nil)
+    }
+
     var body: some View {
         let isTidy = store.layout.arrangement != nil
         VStack(alignment: .leading, spacing: isTidy ? 12 : 14) {
@@ -289,8 +293,32 @@ struct LooseIdeasColumn: View {
                         .onEnded { onMove($0.translation, true) }
                 )
                 .help("Glisser pour déplacer")
-            ForEach(store.ideas.pending(in: nil)) { idea in
-                IdeaNote(idea: idea, isCompact: isTidy)
+            if ideas.count >= LooseIdeaGroups.minimumIdeas || store.ai.ideaGroups != nil {
+                LooseIdeaGroups(ideas: ideas)
+            }
+            if let groups = store.ai.ideaGroups {
+                let grouped = Set(groups.flatMap(\.ideaIDs))
+                ForEach(ideas.filter { !grouped.contains($0.id) }) { idea in
+                    IdeaNote(idea: idea, isCompact: isTidy)
+                }
+                ForEach(groups, id: \.self) { group in
+                    let members = group.ideaIDs.compactMap { id in ideas.first { $0.id == id } }
+                    if !members.isEmpty {
+                        Text(group.title)
+                            .font(.system(size: 11, weight: .bold))
+                            .tracking(0.6)
+                            .textCase(.uppercase)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 6)
+                        ForEach(members) { idea in
+                            IdeaNote(idea: idea, isCompact: isTidy)
+                        }
+                    }
+                }
+            } else {
+                ForEach(ideas) { idea in
+                    IdeaNote(idea: idea, isCompact: isTidy)
+                }
             }
         }
         .frame(width: isTidy ? 250 : 280, alignment: .leading)
@@ -471,5 +499,61 @@ struct IdeaPreparationView: View {
             return
         }
         store.ideas.update(idea.id) { $0.preparation = IdeaPreparation(prompt: text, files: files, size: size) }
+    }
+}
+
+
+/// The local AI's button to sort the loose ideas into themes, and to undo or redo it.
+private struct LooseIdeaGroups: View {
+    static let minimumIdeas = 4
+
+    @Environment(SessionStore.self) private var store
+    let ideas: [Idea]
+    @State private var isWorking = false
+    @State private var failure: String?
+
+    var body: some View {
+        let ai = store.ai
+        HStack(spacing: 8) {
+            if isWorking {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Je range tes idées…")
+            } else if ai.ideaGroups != nil {
+                Button("Regrouper autrement", systemImage: "arrow.triangle.2.circlepath") {
+                    run(fresh: true)
+                }
+                .disabled(ai.status != .ready || ideas.count < Self.minimumIdeas)
+                Button("Défaire", systemImage: "arrow.uturn.backward") {
+                    withAnimation(.snappy) { ai.ungroupLooseIdeas() }
+                }
+            } else if ai.status == .ready {
+                Button("Regrouper par thème", systemImage: "sparkles") {
+                    run(fresh: false)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.secondary)
+        .help(failure ?? "Ton IA locale range les idées par thème, sans rien envoyer en ligne")
+    }
+
+    private func run(fresh: Bool) {
+        let texts = ideas.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard texts.count >= Self.minimumIdeas else {
+            return
+        }
+        isWorking = true
+        failure = nil
+        Task {
+            do {
+                let ai = store.ai
+                try await ai.groupLooseIdeas(texts, fresh: fresh)
+            } catch {
+                failure = error.localizedDescription
+            }
+            withAnimation(.snappy) { isWorking = false }
+        }
     }
 }
