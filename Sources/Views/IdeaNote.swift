@@ -216,6 +216,8 @@ struct IdeaNote: View {
         let current = store.ideas.ideas.first { $0.id == idea.id } ?? idea
         if let id = store.launch(current) {
             openWindow(value: id)
+        } else if let path = current.projectPath, store.latestRun(in: path)?.request == (current.preparation?.prompt ?? current.text) {
+            openWindow(value: WorkflowReference(repositoryPath: path))
         }
     }
 

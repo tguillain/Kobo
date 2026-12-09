@@ -447,6 +447,13 @@ private struct WorkflowTab: View {
     let accent: Color
     @State private var workflow: Workflow?
 
+    private var history: [WorkflowRunRecord] {
+        _ = store.workflowHistoryVersion
+        return store.workflowHistory.records(in: repositoryPath).filter { record in
+            record.id != store.latestRun(in: repositoryPath)?.id
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let workflow {
@@ -474,6 +481,19 @@ private struct WorkflowTab: View {
                     Text("Lance-le depuis l'éditeur, ou lance une idée de ce projet : elle passera par ce workflow.")
                         .font(.callout)
                         .foregroundStyle(Theme.secondaryText)
+                }
+                let history = history
+                if !history.isEmpty {
+                    Text("DERNIÈRES EXÉCUTIONS")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.top, 4)
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(history) { WorkflowHistoryRow(record: $0) }
+                        }
+                    }
+                    .frame(maxHeight: 320)
                 }
             } else {
                 Text("Pas encore de workflow")

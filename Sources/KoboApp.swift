@@ -64,7 +64,7 @@ struct KoboApp: App {
 }
 
 /// Opens `kobo://session/<id>` in that session's window (the link Island uses from the notch),
-/// `kobo://board/<id>?folder=<path>` in a board window, and `kobo://project?path=<path>` as a project page on the canvas.
+/// `kobo://board/<id>?folder=<path>` in a board window, `kobo://workflow?path=<path>` in a workflow editor, and `kobo://project?path=<path>` as a project page on the canvas.
 private struct SessionLinkHandler: ViewModifier {
     @Environment(\.openWindow) private var openWindow
     let store: SessionStore
@@ -78,6 +78,11 @@ private struct SessionLinkHandler: ViewModifier {
                let folder = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "folder" })?.value,
                !url.lastPathComponent.isEmpty {
                 openWindow(value: BoardReference(sessionID: url.lastPathComponent, folder: folder))
+                return
+            }
+            if url.host() == "workflow",
+               let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "path" })?.value {
+                openWindow(value: WorkflowReference(repositoryPath: path))
                 return
             }
             if url.host() == "project",

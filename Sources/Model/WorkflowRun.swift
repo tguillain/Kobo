@@ -340,6 +340,7 @@ final class WorkflowRun: Identifiable {
         if case .failed(let reason) = status {
             note(reason, block: nil, failure: true)
         }
+        store.workflowFinished(self)
     }
 
     private func note(_ text: String, block: UUID?, failure: Bool = false) {
@@ -404,5 +405,97 @@ final class WorkflowRun: Identifiable {
                 .split(separator: "\n", omittingEmptySubsequences: false)
             return (process.terminationStatus, lines.suffix(40).joined(separator: "\n"))
         }.value
+    }
+}
+
+// MARK: History
+
+/// What is kept of a finished run once the app quits: its outcome and what each step gave.
+struct WorkflowRunRecord: Codable, Identifiable {
+    struct Step: Codable {
+        let title: String
+        let kind: WorkflowBlockKind
+        let outcome: String
+        let output: String?
+    }
+
+    let id: UUID
+    let repositoryPath: String
+    let workflowName: String
+    let request: String
+    let startedAt: Date
+    let endedAt: Date
+    /// « Terminé », « Arrêté », or why it failed.
+    let outcome: String
+    let succeeded: Bool
+    let sessionID: String?
+    let steps: [Step]
+}
+
+extension WorkflowRun {
+    var record: WorkflowRunRecord {
+        let outcome: String = switch status {
+        case .running: "En cours"
+        case .finished: "Terminé"
+        case .stopped: "Arrêté"
+        case .failed(let reason): reason
+        }
+        return WorkflowRunRecord(
+            id: id,
+            repositoryPath: repositoryPath,
+            workflowName: workflow.name,
+            request: request,
+            startedAt: startedAt,
+            endedAt: endedAt ?? Date(),
+            outcome: outcome,
+            succeeded: status == .finished,
+            sessionID: sessionID,
+            steps: workflow.orderedBlocks.compactMap { block in
+                guard let state = states[block.id] else {
+                    return nil
+                }
+                let outcome = switch state {
+                case .done: "fait"
+                case .failed: "échoué"
+                case .skipped: "passé"
+                case .running, .needsYou: "interrompu"
+                }
+                return WorkflowRunRecord.Step(title: block.title, kind: block.kind, outcome: outcome, output: outputs[block.id].map { String($0.prefix(2000)) })
+            }
+        )
+    }
+}
+
+/// The runs of every project, kept in the app's support folder, the newest last, a few per project.
+@MainActor
+final class WorkflowHistory {
+    private(set) var records: [WorkflowRunRecord] = []
+    private let fileURL: URL
+    private static let perProject = 20
+
+    init() {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Kobo")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        fileURL = folder.appending(path: "workflow-runs.json")
+        if let data = try? Data(contentsOf: fileURL) {
+            records = (try? JSONDecoder().decode([WorkflowRunRecord].self, from: data)) ?? []
+        }
+    }
+
+    func records(in repositoryPath: String) -> [WorkflowRunRecord] {
+        records.filter { $0.repositoryPath == repositoryPath }.reversed()
+    }
+
+    func add(_ record: WorkflowRunRecord) {
+        records.removeAll { $0.id == record.id }
+        records.append(record)
+        let mine = records.filter { $0.repositoryPath == record.repositoryPath }
+        if mine.count > Self.perProject {
+            let dropped = Set(mine.prefix(mine.count - Self.perProject).map(\.id))
+            records.removeAll { dropped.contains($0.id) }
+        }
+        if let data = try? JSONEncoder().encode(records) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
     }
 }

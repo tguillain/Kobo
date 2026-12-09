@@ -824,6 +824,15 @@ private struct ProjectColumn: View {
     }
 
     private func header(style: ProjectStyle, tileSize: CGFloat, fontSize: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow(style: style, tileSize: tileSize, fontSize: fontSize)
+            if let run = store.latestRun(in: project.path), run.isActive || run.status != .finished && run.status != .stopped {
+                WorkflowRunChip(run: run)
+            }
+        }
+    }
+
+    private func headerRow(style: ProjectStyle, tileSize: CGFloat, fontSize: CGFloat) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
                 ProjectTile(name: project.name, size: tileSize)

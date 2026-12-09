@@ -105,6 +105,9 @@ final class SessionStore {
             let run = startRun(of: workflow, request: request, in: projectPath)
             if let id = run.sessionID {
                 ideas.update(idea.id) { $0.sessionID = id }
+            } else {
+                // No session to point to: the idea lives on as the run, kept in the history with its text.
+                ideas.remove(idea.id)
             }
             return run.sessionID
         }
@@ -118,6 +121,14 @@ final class SessionStore {
 
     /// Every run of this launch of the app, the latest last.
     private(set) var workflowRuns: [WorkflowRun] = []
+    let workflowHistory = WorkflowHistory()
+    /// Bumped when a run ends, so views showing the history read it again.
+    private(set) var workflowHistoryVersion = 0
+
+    func workflowFinished(_ run: WorkflowRun) {
+        workflowHistory.add(run.record)
+        workflowHistoryVersion += 1
+    }
 
     @discardableResult
     func startRun(of workflow: Workflow, request: String, in repositoryPath: String) -> WorkflowRun {
@@ -276,6 +287,9 @@ final class SessionStore {
     }
 
     func shutDownLiveSessions() {
+        for run in workflowRuns where run.isActive {
+            run.stop()
+        }
         for session in live.values {
             session.stop()
         }
