@@ -148,6 +148,32 @@ final class LocalAI {
         try await session.respond(to: prompt).content.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // MARK: Workflow
+
+    /// Does a workflow's local AI step: writes the text its instruction asks for, from the run's request,
+    /// the previous step's result and, when asked, the project journal.
+    func runStep(instruction: String, request: String, previous: String?, journal: String?) async throws -> String {
+        let session = LanguageModelSession(instructions: """
+            Tu fais une étape d'un workflow de développement dans Kōbō. Écris directement le texte demandé, \
+            en français, sans préambule ni conclusion.
+            """)
+        var prompt = "Consigne : \(instruction)"
+        if !request.isEmpty {
+            prompt += "\nDemande de départ : \(request.prefix(800))"
+        }
+        if let previous, !previous.isEmpty {
+            prompt += "\n\nRésultat de l'étape précédente :\n\(previous.prefix(2500))"
+        }
+        if let journal, !journal.isEmpty {
+            prompt += "\n\nJournal du projet :\n\(journal.prefix(3500))"
+        }
+        do {
+            return try await answer(prompt, in: session)
+        } catch {
+            throw Self.explain(error)
+        }
+    }
+
     // MARK: Idées en vrac
 
     /// A theme the AI found among the loose ideas, with the ideas it holds.

@@ -487,16 +487,20 @@ private struct PermissionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "hand.raised.fill")
+                Image(systemName: request.isValidation ? "person.fill.checkmark" : "hand.raised.fill")
                     .foregroundStyle(accent.mix(with: .white, by: 0.3))
-                Text("Claude veut utiliser \(request.toolName)")
+                Text(request.isValidation ? "Le workflow attend ta validation" : "Claude veut utiliser \(request.toolName)")
                     .font(.headline)
             }
-            if let explanation = request.explanation {
+            if request.isValidation {
+                Text(request.validationSummary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let explanation = request.explanation {
                 Text(explanation)
                     .foregroundStyle(Theme.secondaryText)
             }
-            if let summary = request.summary {
+            if !request.isValidation, let summary = request.summary {
                 Text(summary)
                     .font(.system(.callout, design: .monospaced))
                     .lineLimit(6)
@@ -510,12 +514,12 @@ private struct PermissionCard: View {
                     live.deny(request)
                 }
                 Spacer()
-                if !request.suggestions.isEmpty {
+                if !request.isValidation, !request.suggestions.isEmpty {
                     Button("Toujours autoriser") {
                         live.allow(request, always: true)
                     }
                 }
-                Button("Autoriser") {
+                Button(request.isValidation ? "Valider" : "Autoriser") {
                     live.allow(request)
                 }
                 .buttonStyle(.borderedProminent)

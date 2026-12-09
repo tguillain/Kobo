@@ -147,6 +147,14 @@ enum Worktrees {
         try await run(["branch", discardingWork ? "-D" : "-d", worktree.branch], in: worktree.repositoryPath)
     }
 
+    /// Makes a worktree the way Claude Code does (folder under .claude/worktrees, branch worktree-<name>),
+    /// from the repository's current commit, and returns its path.
+    static func create(repositoryPath: String, name: String) async throws -> String {
+        let path = path(repositoryPath: repositoryPath, name: name)
+        try await run(["worktree", "add", "-b", "worktree-\(name)", path, "HEAD"], in: repositoryPath)
+        return path
+    }
+
     // MARK: git
 
     private struct Output: Sendable {

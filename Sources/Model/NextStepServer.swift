@@ -8,6 +8,13 @@ enum NextStepServer {
     static let toolName = "propose_next_step"
     static let fullToolName = "mcp__kobo__propose_next_step"
 
+    /// Workflow tools: Claude's verdict on a check (allowed without asking), and the validation the user gives,
+    /// left out of the allowed tools so it comes as a permission request, in the session window and in Island.
+    static let checkToolName = "report_check"
+    static let fullCheckToolName = "mcp__kobo__report_check"
+    static let validationToolName = "request_validation"
+    static let fullValidationToolName = "mcp__kobo__request_validation"
+
     /// The `--mcp-config` value pointing Claude Code at this binary.
     static var mcpConfig: String {
         let config: [String: Any] = [
@@ -48,13 +55,18 @@ enum NextStepServer {
                     "serverInfo": ["name": "kobo", "version": "1.0"],
                 ])
             case "tools/list":
-                reply(id, result: ["tools": [tool]])
+                reply(id, result: ["tools": [tool, checkTool, validationTool]])
             case "tools/call":
-                guard (params["name"] as? String) == toolName else {
+                let text: String
+                switch params["name"] as? String {
+                case toolName: text = "La boîte est affichée à l'utilisateur dans Kōbō."
+                case checkToolName: text = "Verdict transmis à Kōbō."
+                case validationToolName: text = "L'utilisateur a validé."
+                default:
                     fail(id, code: -32602, message: "Outil inconnu")
                     continue
                 }
-                reply(id, result: ["content": [["type": "text", "text": "La boîte est affichée à l'utilisateur dans Kōbō."]]])
+                reply(id, result: ["content": [["type": "text", "text": text]]])
             case "ping":
                 reply(id, result: [String: Any]())
             default:
@@ -79,6 +91,31 @@ enum NextStepServer {
                 ],
             ],
             "required": ["recap"],
+        ],
+    ] }
+
+    private static var checkTool: [String: Any] { [
+        "name": checkToolName,
+        "description": "Donne à Kōbō le verdict d'une étape de contrôle d'un workflow : réussie ou non, avec un résumé.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "passed": ["type": "boolean", "description": "true si le contrôle est réussi."],
+                "summary": ["type": "string", "description": "Une ou deux phrases : ce qui a été vérifié et, en cas d'échec, ce qui ne va pas."],
+            ],
+            "required": ["passed", "summary"],
+        ],
+    ] }
+
+    private static var validationTool: [String: Any] { [
+        "name": validationToolName,
+        "description": "Demande à l'utilisateur de valider une étape d'un workflow Kōbō. Il répond depuis Kōbō ou Island ; un refus arrête le workflow.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "summary": ["type": "string", "description": "Ce que l'utilisateur valide, en quelques phrases."],
+            ],
+            "required": ["summary"],
         ],
     ] }
 

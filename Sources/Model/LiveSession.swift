@@ -5,6 +5,8 @@ import Observation
 struct PermissionRequest: Identifiable, @unchecked Sendable {
     let id: String
     let toolName: String
+    /// The tool's own name, `mcp__kobo__request_validation` for a workflow validation.
+    var rawToolName = ""
     let input: [String: Any]
     let description: String?
     let suggestions: [Any]
@@ -21,6 +23,27 @@ struct PermissionRequest: Identifiable, @unchecked Sendable {
     var explanation: String? {
         (input["description"] as? String) ?? description
     }
+
+    /// A workflow step waiting for the user's go-ahead rather than a tool to allow.
+    var isValidation: Bool {
+        rawToolName == NextStepServer.fullValidationToolName
+    }
+
+    var validationSummary: String {
+        (input["summary"] as? String) ?? ""
+    }
+}
+
+/// How a turn ended, for a workflow waiting on it.
+struct TurnResult {
+    var text: String
+    var isError: Bool
+}
+
+/// A check's verdict, as Claude gave it with `report_check`.
+struct CheckReport {
+    var passed: Bool
+    var summary: String
 }
 
 /// One `claude` process driven over stream-json: sends the user's messages and answers its permission requests.
@@ -34,6 +57,13 @@ final class LiveSession {
     var worktreeName: String?
     /// For a new session: text added to Claude's system prompt, the project journal.
     var appendedPrompt: String?
+    /// For a workflow's session: tools allowed without asking, besides the « prochaine étape » box.
+    var extraAllowedTools: [String] = []
+    /// Called when the user answers a permission request: the request and whether it was allowed.
+    @ObservationIgnored var onPermissionAnswer: ((PermissionRequest, Bool) -> Void)?
+
+    /// The last verdict Claude gave with `report_check`; a workflow clears it before a check.
+    var lastCheckReport: CheckReport?
 
     private(set) var isRunning = false
     private(set) var isBusy = false
@@ -74,7 +104,29 @@ final class LiveSession {
         write(["type": "user", "message": ["role": "user", "content": trimmed]])
     }
 
+    /// Sends a message and waits until Claude's turn ends.
+    func sendAndWait(_ text: String, resume: Bool) async -> TurnResult {
+        send(text, resume: resume)
+        guard isRunning else {
+            return TurnResult(text: lastError ?? "Claude Code n'a pas démarré.", isError: true)
+        }
+        return await withCheckedContinuation { continuation in
+            turnWaiters.append(continuation)
+        }
+    }
+
+    @ObservationIgnored private var turnWaiters: [CheckedContinuation<TurnResult, Never>] = []
+
+    private func endTurn(_ result: TurnResult) {
+        let waiters = turnWaiters
+        turnWaiters = []
+        for waiter in waiters {
+            waiter.resume(returning: result)
+        }
+    }
+
     func allow(_ request: PermissionRequest, always: Bool = false) {
+        onPermissionAnswer?(request, true)
         var response: [String: Any] = ["behavior": "allow", "updatedInput": request.input]
         if always, !request.suggestions.isEmpty {
             response["updatedPermissions"] = request.suggestions
@@ -83,6 +135,7 @@ final class LiveSession {
     }
 
     func deny(_ request: PermissionRequest) {
+        onPermissionAnswer?(request, false)
         answer(request, with: ["behavior": "deny", "message": "L'utilisateur a refusé depuis Kōbō."])
     }
 
@@ -105,6 +158,7 @@ final class LiveSession {
         isRunning = false
         isBusy = false
         permissions = []
+        endTurn(TurnResult(text: "La session a été arrêtée.", isError: true))
     }
 
     private func answer(_ request: PermissionRequest, with response: [String: Any]) {
@@ -137,7 +191,7 @@ final class LiveSession {
         }
         process.arguments? += [
             "--mcp-config", NextStepServer.mcpConfig,
-            "--allowedTools", NextStepServer.fullToolName,
+            "--allowedTools", ([NextStepServer.fullToolName] + extraAllowedTools).joined(separator: ","),
             "--append-system-prompt", systemPrompt,
         ]
 
@@ -195,6 +249,7 @@ final class LiveSession {
         if status != 0 {
             lastError = lastErrorLine ?? "Claude Code s'est arrêté (code \(status))."
         }
+        endTurn(TurnResult(text: lastError ?? "Claude Code s'est arrêté.", isError: true))
     }
 
     private func write(_ object: [String: Any]) {
@@ -225,6 +280,7 @@ final class LiveSession {
             permissions.append(PermissionRequest(
                 id: requestID,
                 toolName: (request["display_name"] as? String) ?? (request["tool_name"] as? String) ?? "Outil",
+                rawToolName: (request["tool_name"] as? String) ?? "",
                 input: (request["input"] as? [String: Any]) ?? [:],
                 description: request["description"] as? String,
                 suggestions: (request["permission_suggestions"] as? [Any]) ?? []
@@ -233,13 +289,22 @@ final class LiveSession {
             if let requestID = object["request_id"] as? String {
                 permissions.removeAll { $0.id == requestID }
             }
+        case "assistant":
+            let content = (object["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+            for part in content where part["type"] as? String == "tool_use" && part["name"] as? String == NextStepServer.fullCheckToolName {
+                let input = part["input"] as? [String: Any] ?? [:]
+                lastCheckReport = CheckReport(passed: input["passed"] as? Bool ?? false, summary: input["summary"] as? String ?? "")
+            }
         case "result":
             isBusy = false
             permissions = []
             lastTurnEnded = Date()
-            if object["is_error"] as? Bool == true, let message = object["result"] as? String {
-                lastError = message
+            let isError = object["is_error"] as? Bool == true
+            let text = object["result"] as? String ?? ""
+            if isError {
+                lastError = text
             }
+            endTurn(TurnResult(text: text, isError: isError))
         default:
             return
         }

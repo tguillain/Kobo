@@ -94,14 +94,59 @@ final class SessionStore {
         return max(project.lastActivity, ideaDate)
     }
 
-    /// Turns an idea into a session of its project, its text (or the request the AI made of it) as the first message. Returns the new session's id.
+    /// Turns an idea into a session of its project, its text (or the request the AI made of it) as the first message.
+    /// When the project has a workflow, the idea starts a run of it instead. Returns the session to open.
     func launch(_ idea: Idea) -> String? {
         guard let projectPath = idea.projectPath else {
             return nil
         }
+        let request = idea.preparation?.prompt ?? idea.text
+        if let workflow = WorkflowDocument.read(in: projectPath), workflow.blocks.contains(where: { !$0.isDisabled && $0.kind != .trigger }) {
+            let run = startRun(of: workflow, request: request, in: projectPath)
+            if let id = run.sessionID {
+                ideas.update(idea.id) { $0.sessionID = id }
+            }
+            return run.sessionID
+        }
         let id = newSession(in: projectPath)
-        live[id]?.send(idea.preparation?.prompt ?? idea.text, resume: false)
+        live[id]?.send(request, resume: false)
         ideas.update(idea.id) { $0.sessionID = id }
+        return id
+    }
+
+    // MARK: Workflow runs
+
+    /// Every run of this launch of the app, the latest last.
+    private(set) var workflowRuns: [WorkflowRun] = []
+
+    @discardableResult
+    func startRun(of workflow: Workflow, request: String, in repositoryPath: String) -> WorkflowRun {
+        let run = WorkflowRun(workflow: workflow, request: request, repositoryPath: repositoryPath, store: self)
+        workflowRuns.append(run)
+        run.start()
+        return run
+    }
+
+    func latestRun(in repositoryPath: String) -> WorkflowRun? {
+        workflowRuns.last { $0.repositoryPath == repositoryPath }
+    }
+
+    func dismissRun(_ run: WorkflowRun) {
+        workflowRuns.removeAll { $0.id == run.id }
+    }
+
+    /// The session a workflow run gives Claude's steps: in the run's folder, allowed to report checks,
+    /// with the run's instructions and the project journal in its system prompt.
+    func newWorkflowSession(in workingPath: String, repositoryPath: String, prompt: String) -> String {
+        let id = UUID().uuidString.lowercased()
+        pendingNewSessions[id] = workingPath
+        let session = liveSession(for: id, projectPath: workingPath)
+        session.extraAllowedTools = [NextStepServer.fullCheckToolName]
+        var appended = prompt
+        if sharesJournal(of: repositoryPath), let journal = ProjectJournal(store: self, repositoryPath: repositoryPath).prompt {
+            appended += "\n\n" + journal
+        }
+        session.appendedPrompt = appended
         return id
     }
 

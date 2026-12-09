@@ -8,6 +8,7 @@ struct WorkflowWindow: View {
     @State private var selection: UUID?
     @State private var proposal: WorkflowProposal?
     @State private var pendingTemplate: WorkflowTemplate?
+    @State private var isLaunching = false
 
     init(reference: WorkflowReference) {
         _document = State(initialValue: WorkflowDocument(repositoryPath: reference.repositoryPath))
@@ -15,6 +16,10 @@ struct WorkflowWindow: View {
 
     private var projectName: String {
         URL(fileURLWithPath: document.repositoryPath).lastPathComponent
+    }
+
+    private var run: WorkflowRun? {
+        store.latestRun(in: document.repositoryPath)
     }
 
     var body: some View {
@@ -32,10 +37,16 @@ struct WorkflowWindow: View {
                             added: proposal?.added ?? [],
                             changed: proposal?.changed ?? [],
                             isPreview: proposal != nil,
+                            run: run,
                             selection: $selection
                         )
                     } else {
                         WorkflowEmptyState(onPick: start)
+                    }
+                    if let run, proposal == nil {
+                        WorkflowRunBar(run: run)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, 20)
                     }
                     if let error = document.loadError {
                         Text(error)
@@ -98,6 +109,22 @@ struct WorkflowWindow: View {
                     .foregroundStyle(Theme.secondaryText)
             }
             Spacer()
+            if let workflow = document.workflow, workflow.blocks.contains(where: { $0.kind != .trigger }) {
+                Button("Lancer", systemImage: "play.fill") {
+                    isLaunching = true
+                }
+                .help(run?.isActive == true ? "Le workflow tourne déjà" : "Faire tourner le workflow sur une demande")
+                .disabled(proposal != nil || run?.isActive == true)
+                .popover(isPresented: $isLaunching, arrowEdge: .bottom) {
+                    WorkflowLaunchForm(workflow: workflow) { request in
+                        isLaunching = false
+                        selection = nil
+                        store.startRun(of: workflow, request: request, in: document.repositoryPath)
+                    } onCancel: {
+                        isLaunching = false
+                    }
+                }
+            }
             if document.workflow != nil {
                 Button("Ranger", systemImage: "square.grid.2x2") {
                     document.update { $0.arrange() }
@@ -270,6 +297,7 @@ private struct WorkflowCanvas: View {
     let added: Set<UUID>
     let changed: Set<UUID>
     let isPreview: Bool
+    let run: WorkflowRun?
     @Binding var selection: UUID?
 
     @State private var offset = CGSize(width: 10, height: 0)
@@ -353,7 +381,8 @@ private struct WorkflowCanvas: View {
         return WorkflowBlockCard(
             block: block,
             state: added.contains(block.id) ? .added : changed.contains(block.id) ? .changed : .normal,
-            isSelected: isSelected
+            isSelected: isSelected,
+            runState: isPreview ? nil : run?.state(of: block.id)
         )
         .overlay(alignment: .trailing) {
             if !isPreview, hovered == block.id || isSelected || linkDraft?.from == block.id {
@@ -383,7 +412,7 @@ private struct WorkflowCanvas: View {
             get: { isSelected },
             set: { if !$0, selection == block.id { selection = nil } }
         ), arrowEdge: .bottom) {
-            WorkflowBlockInspector(document: document, blockID: block.id) {
+            WorkflowBlockInspector(document: document, blockID: block.id, output: run?.outputs[block.id]) {
                 selection = nil
             }
         }
@@ -629,6 +658,7 @@ private struct WorkflowBlockCard: View {
     let block: WorkflowBlock
     let state: State
     let isSelected: Bool
+    var runState: WorkflowRun.StepState?
     @SwiftUI.State private var glow = false
 
     var body: some View {
@@ -663,6 +693,13 @@ private struct WorkflowBlockCard: View {
                 .strokeBorder(border, style: StrokeStyle(lineWidth: block.isDisabled ? 1 : 2, dash: block.isDisabled ? [5, 4] : []))
         }
         .shadow(color: state == .added ? Color(hex: 0x7FD18B).opacity(glow ? 0.45 : 0) : .clear, radius: 11)
+        .shadow(color: (WorkflowRunBadge.border(for: runState) ?? .clear).opacity(0.4), radius: 10)
+        .overlay(alignment: .topTrailing) {
+            if let runState {
+                WorkflowRunBadge(state: runState)
+            }
+        }
+        .opacity(runState == .skipped ? 0.5 : 1)
         .contentShape(.rect(cornerRadius: 14))
         .onAppear {
             if state == .added {
@@ -702,6 +739,9 @@ private struct WorkflowBlockCard: View {
         if isSelected {
             return .white.opacity(0.55)
         }
+        if let running = WorkflowRunBadge.border(for: runState) {
+            return running
+        }
         switch state {
         case .added: return Color(hex: 0x7FD18B)
         case .changed: return Color(hex: 0xC9C8FF)
@@ -715,6 +755,7 @@ private struct WorkflowBlockCard: View {
 private struct WorkflowBlockInspector: View {
     let document: WorkflowDocument
     let blockID: UUID
+    var output: String?
     let onClose: () -> Void
 
     private var index: Int? {
@@ -751,6 +792,23 @@ private struct WorkflowBlockInspector: View {
                 Toggle("Désactivé", isOn: binding(\.isDisabled))
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                if let output, !output.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("DERNIER RÉSULTAT")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                        ScrollView {
+                            Text(output)
+                                .font(.system(size: 12))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 140)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .background(Color.black.opacity(0.25), in: .rect(cornerRadius: 8))
+                    }
+                }
                 let outgoing = workflow.links.filter { $0.from == blockID }
                 if !outgoing.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {

@@ -441,6 +441,7 @@ private struct RulesTab: View {
 
 /// The project's workflow at a glance, and the door to its editor.
 private struct WorkflowTab: View {
+    @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let repositoryPath: String
     let accent: Color
@@ -467,9 +468,13 @@ private struct WorkflowTab: View {
                         .font(.system(size: 13))
                     }
                 }
-                Text("Kōbō ne fait pas encore tourner le workflow tout seul : pour l'instant, il le décrit et le garde dans workflow.json, à la racine du projet.")
-                    .font(.callout)
-                    .foregroundStyle(Theme.secondaryText)
+                if let run = store.latestRun(in: repositoryPath) {
+                    WorkflowRunBar(run: run)
+                } else {
+                    Text("Lance-le depuis l'éditeur, ou lance une idée de ce projet : elle passera par ce workflow.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.secondaryText)
+                }
             } else {
                 Text("Pas encore de workflow")
                     .font(Theme.rounded(20, weight: .heavy))
