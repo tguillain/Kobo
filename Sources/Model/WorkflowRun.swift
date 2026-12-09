@@ -72,6 +72,12 @@ final class WorkflowRun: Identifiable {
             live?.onPermissionAnswer = { [weak self] request, allowed in
                 if request.isValidation {
                     self?.validationAnswer = allowed
+                    self?.reportToIsland()
+                }
+            }
+            live?.onPermissionRequest = { [weak self] request in
+                if request.isValidation {
+                    self?.reportToIsland(waitingForYou: true)
                 }
             }
         }
@@ -154,6 +160,9 @@ final class WorkflowRun: Identifiable {
                 return
             }
             currentBlockID = blockID
+            if !block.isDisabled {
+                reportToIsland()
+            }
             if block.isDisabled || ([.check, .action].contains(block.kind) && block.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 if !block.isDisabled {
                     note("Rien à lancer : étape passée.", block: nil)
@@ -341,6 +350,37 @@ final class WorkflowRun: Identifiable {
             note(reason, block: nil, failure: true)
         }
         store.workflowFinished(self)
+        reportToIsland()
+    }
+
+    // MARK: Island
+
+    /// Tells Island, the notch app, where the run is. Nothing happens when Island isn't running.
+    private func reportToIsland(waitingForYou: Bool = false) {
+        let steps = workflow.orderedBlocks.filter { $0.kind != .trigger && !$0.isDisabled }
+        let status: String = switch self.status {
+        case .running: waitingForYou ? "needs_you" : "running"
+        case .finished: "finished"
+        case .failed: "failed"
+        case .stopped: "stopped"
+        }
+        var event: [String: Any] = [
+            "run_id": id.uuidString,
+            "workflow": workflow.name,
+            "project": URL(fileURLWithPath: repositoryPath).lastPathComponent,
+            "repository_path": repositoryPath,
+            "status": status,
+            "step_count": steps.count,
+        ]
+        if let block = currentBlock, block.kind != .trigger {
+            event["step"] = block.title
+            event["step_index"] = (steps.firstIndex { $0.id == block.id } ?? 0) + 1
+        }
+        if case .failed(let reason) = self.status {
+            event["message"] = reason
+        }
+        event["session_id"] = sessionID
+        IslandReporter.post(event)
     }
 
     private func note(_ text: String, block: UUID?, failure: Bool = false) {

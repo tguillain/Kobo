@@ -92,3 +92,19 @@ final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendab
         }
     }
 }
+
+/// Posts workflow progress to Island's local receiver, the same one Claude Code's hooks use.
+enum IslandReporter {
+    private static let url = URL(string: "http://127.0.0.1:47823/kobo/workflow")!
+
+    static func post(_ event: [String: Any]) {
+        guard let body = try? JSONSerialization.data(withJSONObject: event) else {
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        URLSession.shared.dataTask(with: request).resume()
+    }
+}

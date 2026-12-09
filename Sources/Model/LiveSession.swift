@@ -61,6 +61,8 @@ final class LiveSession {
     var extraAllowedTools: [String] = []
     /// Called when the user answers a permission request: the request and whether it was allowed.
     @ObservationIgnored var onPermissionAnswer: ((PermissionRequest, Bool) -> Void)?
+    /// Called when Claude asks for a permission.
+    @ObservationIgnored var onPermissionRequest: ((PermissionRequest) -> Void)?
 
     /// The last verdict Claude gave with `report_check`; a workflow clears it before a check.
     var lastCheckReport: CheckReport?
@@ -277,14 +279,16 @@ final class LiveSession {
                   request["subtype"] as? String == "can_use_tool" else {
                 return
             }
-            permissions.append(PermissionRequest(
+            let permission = PermissionRequest(
                 id: requestID,
                 toolName: (request["display_name"] as? String) ?? (request["tool_name"] as? String) ?? "Outil",
                 rawToolName: (request["tool_name"] as? String) ?? "",
                 input: (request["input"] as? [String: Any]) ?? [:],
                 description: request["description"] as? String,
                 suggestions: (request["permission_suggestions"] as? [Any]) ?? []
-            ))
+            )
+            permissions.append(permission)
+            onPermissionRequest?(permission)
         case "control_cancel_request":
             if let requestID = object["request_id"] as? String {
                 permissions.removeAll { $0.id == requestID }
