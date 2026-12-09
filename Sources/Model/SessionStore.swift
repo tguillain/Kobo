@@ -158,6 +158,9 @@ final class SessionStore {
         pendingNewSessions[id] = workingPath
         let session = liveSession(for: id, projectPath: workingPath)
         session.extraAllowedTools = [NextStepServer.fullCheckToolName]
+        session.permissionMode = newSessionPermissionMode
+        // Whatever the mode, the user's go-ahead on a « Toi » step must be asked for.
+        session.alwaysAskTools = [NextStepServer.fullValidationToolName]
         var appended = prompt
         if sharesJournal(of: repositoryPath), let journal = ProjectJournal(store: self, repositoryPath: repositoryPath).prompt {
             appended += "\n\n" + journal
@@ -191,8 +194,20 @@ final class SessionStore {
             return existing
         }
         let session = LiveSession(sessionID: sessionID, projectPath: projectPath)
+        session.sessionFile = self.session(id: sessionID)?.fileURL
         live[sessionID] = session
         return session
+    }
+
+    // MARK: Permissions
+
+    private static let newSessionModeKey = "newSessionPermissionMode"
+
+    /// The permission mode of the sessions Kōbō starts: « auto » like Claude Desktop unless the user picks another.
+    var newSessionPermissionMode: String = UserDefaults.standard.string(forKey: SessionStore.newSessionModeKey) ?? "auto" {
+        didSet {
+            UserDefaults.standard.set(newSessionPermissionMode, forKey: Self.newSessionModeKey)
+        }
     }
 
     /// Prepares a brand-new session in `projectPath` and returns its id; its window opens before its file exists.
@@ -202,6 +217,7 @@ final class SessionStore {
         let id = UUID().uuidString.lowercased()
         pendingNewSessions[id] = projectPath
         let session = liveSession(for: id, projectPath: projectPath)
+        session.permissionMode = newSessionPermissionMode
         if needsWorktree(in: projectPath) {
             session.worktreeName = "kobo-" + id.prefix(6)
         }

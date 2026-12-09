@@ -138,7 +138,7 @@ actor SessionFilesReader {
 
     /// Returns the outputs when they changed since the last call (new lines, or a file changed on disk), nil otherwise.
     func update() -> SessionOutputs? {
-        let size = (try? reader.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(UInt64.init) ?? 0
+        let size = reader.currentFileSize
         var hasNewLines = false
         if let lines = reader.readNewLines(fileSize: size) {
             for line in lines {

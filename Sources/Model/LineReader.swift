@@ -10,6 +10,12 @@ struct LineReader: Sendable {
         self.url = url
     }
 
+    /// The file's size as it is on disk now. Read from the file system each time: a URL keeps its resource values
+    /// in a cache that is only emptied by the main run loop, so off the main thread it would never see the file grow.
+    var currentFileSize: UInt64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.uint64Value ?? 0
+    }
+
     /// Returns the complete new lines, or nil when the file was truncated and must be read again from the start.
     mutating func readNewLines(fileSize: UInt64) -> [Data]? {
         if fileSize < offset {

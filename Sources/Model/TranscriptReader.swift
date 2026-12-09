@@ -12,7 +12,7 @@ actor TranscriptReader {
 
     /// Returns the full conversation when it changed since the last call, nil otherwise.
     func update() -> [ChatItem]? {
-        let size = (try? reader.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(UInt64.init) ?? 0
+        let size = reader.currentFileSize
         guard let lines = reader.readNewLines(fileSize: size) else {
             items = []
             nextID = 0

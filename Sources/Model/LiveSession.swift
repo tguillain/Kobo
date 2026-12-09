@@ -57,6 +57,12 @@ final class LiveSession {
     var worktreeName: String?
     /// For a new session: text added to Claude's system prompt, the project journal.
     var appendedPrompt: String?
+    /// The permission mode Claude Code runs in (`auto`, `acceptEdits`…); nil keeps Claude Code's own default.
+    /// For a resumed session, the mode it last ran in is read from `sessionFile` when this is nil.
+    var permissionMode: String?
+    var sessionFile: URL?
+    /// For a workflow's session: tools that must still be asked for, whatever the mode.
+    var alwaysAskTools: [String] = []
     /// For a workflow's session: tools allowed without asking, besides the « prochaine étape » box.
     var extraAllowedTools: [String] = []
     /// Called when the user answers a permission request: the request and whether it was allowed.
@@ -186,6 +192,15 @@ final class LiveSession {
         if !resume, let worktreeName {
             process.arguments? += ["--worktree", worktreeName]
         }
+        // Resumed in the mode it ran in, so a session started in Claude Desktop in auto mode doesn't ask for everything here.
+        let mode = permissionMode ?? (resume ? sessionFile.flatMap(Self.lastPermissionMode(in:)) : nil)
+        if let mode, mode != "default", mode != "manual" {
+            process.arguments? += ["--permission-mode", mode]
+        }
+        if !alwaysAskTools.isEmpty,
+           let settings = try? JSONSerialization.data(withJSONObject: ["permissions": ["ask": alwaysAskTools]]) {
+            process.arguments? += ["--settings", String(decoding: settings, as: UTF8.self)]
+        }
         // Kōbō's « prochaine étape » box: the tool, allowed without asking, and when to use it.
         var systemPrompt = NextStepServer.instructions
         if !resume, let appendedPrompt, !appendedPrompt.isEmpty {
@@ -234,6 +249,31 @@ final class LiveSession {
             }
         }
         outputs = [stdout.fileHandleForReading, stderr.fileHandleForReading]
+    }
+
+    /// The last permission mode other than the default one in the session's file: a turn Kōbō once resumed without
+    /// a mode wrote « default », and must not hide the mode the session was really running in.
+    nonisolated static func lastPermissionMode(in file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let window: UInt64 = 4 * 1024 * 1024
+        try? handle.seek(toOffset: size > window ? size - window : 0)
+        guard let data = try? handle.readToEnd() else {
+            return nil
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        var end = text.endIndex
+        while let range = text.range(of: #""permissionMode":""#, options: .backwards, range: text.startIndex..<end) {
+            let rest = text[range.upperBound...]
+            if let quote = rest.firstIndex(of: "\""), case let mode = String(rest[..<quote]), mode != "default" {
+                return mode
+            }
+            end = range.lowerBound
+        }
+        return nil
     }
 
     @ObservationIgnored private var outputs: [FileHandle] = []

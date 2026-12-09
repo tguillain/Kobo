@@ -28,6 +28,12 @@ struct KoboApp: App {
                 Toggle("Sessions Claude Desktop", isOn: $store.showClaudeDesktopSessions)
                 Toggle("Maquettes posées sur les cartes", isOn: $store.showPinnedPreviews)
                 Divider()
+                Picker("Permissions des nouvelles sessions", selection: $store.newSessionPermissionMode) {
+                    Text("Auto, comme Claude Desktop").tag("auto")
+                    Text("Accepter les modifications de fichiers").tag("acceptEdits")
+                    Text("Demander à chaque fois").tag("manual")
+                }
+                Divider()
             }
             CommandGroup(after: .appSettings) {
                 Toggle("Ouvrir Kōbō à l'ouverture de session", isOn: Binding(
