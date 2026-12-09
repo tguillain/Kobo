@@ -3,6 +3,7 @@ import SwiftUI
 
 struct KoboApp: App {
     @State private var store = SessionStore()
+    @State private var loginItem = LoginItem()
 
     var body: some Scene {
         Window("Kōbō", id: "toile") {
@@ -10,7 +11,10 @@ struct KoboApp: App {
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 600)
                 .preferredColorScheme(.dark)
-                .task { store.start() }
+                .task {
+                    WorkflowNotifier.shared.setUp()
+                    store.start()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutDownLiveSessions()
                 }
@@ -24,6 +28,12 @@ struct KoboApp: App {
                 Toggle("Sessions Claude Desktop", isOn: $store.showClaudeDesktopSessions)
                 Toggle("Maquettes posées sur les cartes", isOn: $store.showPinnedPreviews)
                 Divider()
+            }
+            CommandGroup(after: .appSettings) {
+                Toggle("Ouvrir Kōbō à l'ouverture de session", isOn: Binding(
+                    get: { loginItem.isEnabled },
+                    set: { loginItem.setEnabled($0) }
+                ))
             }
         }
 

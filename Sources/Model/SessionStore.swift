@@ -128,12 +128,14 @@ final class SessionStore {
     func workflowFinished(_ run: WorkflowRun) {
         workflowHistory.add(run.record)
         workflowHistoryVersion += 1
+        WorkflowNotifier.shared.notify(run)
     }
 
     @discardableResult
     func startRun(of workflow: Workflow, request: String, in repositoryPath: String) -> WorkflowRun {
         let run = WorkflowRun(workflow: workflow, request: request, repositoryPath: repositoryPath, store: self)
         workflowRuns.append(run)
+        WorkflowNotifier.shared.requestPermission()
         run.start()
         return run
     }
