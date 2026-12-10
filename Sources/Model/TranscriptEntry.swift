@@ -10,6 +10,8 @@ enum TranscriptEntry {
     struct UserLine {
         let text: String?
         let imageCount: Int
+        /// The pictures sent with the message, base64 as the file keeps them.
+        var images: [String] = []
         let isToolResult: Bool
         let cwd: String?
         let entrypoint: String?
@@ -68,6 +70,7 @@ enum TranscriptEntry {
         let message = object["message"] as? [String: Any]
         var texts: [String] = []
         var imageCount = 0
+        var images: [String] = []
         var isToolResult = false
 
         if let content = message?["content"] as? String {
@@ -81,6 +84,9 @@ enum TranscriptEntry {
                     }
                 case "image":
                     imageCount += 1
+                    if let data = (block["source"] as? [String: Any])?["data"] as? String {
+                        images.append(data)
+                    }
                 case "tool_result":
                     isToolResult = true
                 default:
@@ -95,6 +101,7 @@ enum TranscriptEntry {
         return UserLine(
             text: joined.isEmpty ? nil : joined,
             imageCount: imageCount,
+            images: images,
             isToolResult: isToolResult,
             cwd: object["cwd"] as? String,
             entrypoint: object["entrypoint"] as? String,

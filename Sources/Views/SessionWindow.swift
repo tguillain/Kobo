@@ -46,6 +46,8 @@ private struct SessionContent: View {
 
     @State private var transcript: TranscriptModel?
     @State private var draft = ""
+    @State private var attachments: [Attachment] = []
+    @State private var isDropTarget = false
     @FocusState private var composerFocused: Bool
     @State private var outputs: SessionOutputsModel?
     @State private var showsPreview: Bool?
@@ -55,7 +57,7 @@ private struct SessionContent: View {
     @State private var dismissedNextStep: Int?
     @State private var dismissedReview: Int?
     /// The message just sent, shown at once until it appears in the session file.
-    @State private var pendingMessage: (text: String, afterUserCount: Int)?
+    @State private var pendingMessage: (text: String, images: [Data], afterUserCount: Int)?
 
     private var live: LiveSession? {
         store.live[session.id]
@@ -86,6 +88,22 @@ private struct SessionContent: View {
                     composer(style: style)
                 }
                 .frame(minWidth: 380, maxWidth: .infinity)
+                .overlay {
+                    if isDropTarget {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(style.color, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                            .background(style.color.opacity(0.06), in: .rect(cornerRadius: 16, style: .continuous))
+                            .overlay(Label("Joindre au message", systemImage: "paperclip").font(.headline))
+                            .padding(10)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .dropDestination(for: URL.self) { urls, _ in
+                    let added = urls.compactMap(Attachment.file)
+                    withAnimation(.snappy) { attachments += added }
+                    composerFocused = true
+                    return !added.isEmpty
+                } isTargeted: { isDropTarget = $0 }
                 if showsPreview == true, let outputs {
                     PreviewPanel(
                         session: session,
@@ -194,7 +212,7 @@ private struct SessionContent: View {
                         }
                     }
                     if let pendingMessage, userCount(in: transcript.items) <= pendingMessage.afterUserCount {
-                        ChatItemView(item: ChatItem(id: -1, kind: .user(text: pendingMessage.text, imageCount: 0)), accent: style.color, onShowFile: showFile)
+                        ChatItemView(item: ChatItem(id: -1, kind: .user(text: pendingMessage.text, images: pendingMessage.images)), accent: style.color, onShowFile: showFile)
                             .opacity(0.7)
                     }
                     if live?.isBusy != true, pendingMessage == nil, let changes = TurnChanges.last(in: transcript.items), changes.id != dismissedReview {
@@ -265,9 +283,21 @@ private struct SessionContent: View {
 
     private func composer(style: ProjectStyle) -> some View {
         let isBusy = live?.isBusy == true
-        let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy
+        let canSend = (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !isBusy
 
-        return HStack(alignment: .bottom, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 6) {
+            if !attachments.isEmpty {
+                AttachmentStrip(attachments: $attachments)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+            Button(action: chooseFiles) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 28, height: 32)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .buttonStyle(.plain)
+            .help("Joindre des images ou des fichiers (ou glisse-les, ou colle une image avec ⌘V)")
             TextField("Répondre à Claude…", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
@@ -299,9 +329,13 @@ private struct SessionContent: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Envoyer")
             }
+            }
         }
+        .background(PasteAttachmentsMonitor(isActive: composerFocused) { pasted in
+            withAnimation(.snappy) { attachments += pasted }
+        })
         .font(.body)
-        .padding(.leading, 18)
+        .padding(.leading, 10)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
         .background(Theme.raised, in: .rect(cornerRadius: 22, style: .continuous))
@@ -316,20 +350,44 @@ private struct SessionContent: View {
             return
         }
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else {
             return
         }
-        reply(text)
+        reply(text, attachments: attachments)
         draft = ""
+        attachments = []
     }
 
     private func reply(_ text: String) {
+        reply(text, attachments: [])
+    }
+
+    private func reply(_ text: String, attachments: [Attachment]) {
         guard live?.isBusy != true else {
             return
         }
+        let images = attachments.images
+        var message = attachments.text(adding: text).trimmingCharacters(in: .whitespacesAndNewlines)
+        if message.isEmpty {
+            message = images.count == 1 ? "Regarde cette image." : "Regarde ces images."
+        }
         let resume = store.session(id: session.id) != nil
-        pendingMessage = (text, userCount(in: transcript?.items ?? []))
-        store.liveSession(for: session.id, projectPath: session.projectPath).send(text, resume: resume)
+        pendingMessage = (message, images.map(\.data), userCount(in: transcript?.items ?? []))
+        store.liveSession(for: session.id, projectPath: session.projectPath).send(message, images: images, resume: resume)
+    }
+
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = "Images ou fichiers à joindre au message"
+        panel.prompt = "Joindre"
+        guard panel.runModal() == .OK else {
+            return
+        }
+        let added = panel.urls.compactMap(Attachment.file)
+        withAnimation(.snappy) { attachments += added }
+        composerFocused = true
     }
 
     private func userCount(in items: [ChatItem]) -> Int {
@@ -429,12 +487,10 @@ private struct ChatItemView: View {
         switch item.kind {
         case .nextStep:
             EmptyView()
-        case .user(let text, let imageCount):
+        case .user(let text, let images):
             VStack(alignment: .trailing, spacing: 6) {
-                if imageCount > 0 {
-                    Label(imageCount == 1 ? "1 image" : "\(imageCount) images", systemImage: "photo")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
+                if !images.isEmpty {
+                    SentImages(images: images)
                 }
                 Text(text)
                     .textSelection(.enabled)
@@ -568,5 +624,40 @@ private struct PermissionCard: View {
         }
         .padding(16)
         .background(accent.mix(with: Theme.card, by: 0.85), in: .rect(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// The pictures sent with a message, as thumbnails above its bubble; a click opens one in Preview.
+private struct SentImages: View {
+    let images: [Data]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(images.enumerated()), id: \.offset) { index, data in
+                if let image = NSImage(data: data) {
+                    Button {
+                        open(data, index: index)
+                    } label: {
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: images.count == 1 ? 220 : 120, height: images.count == 1 ? 150 : 90)
+                            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Ouvrir l'image")
+                }
+            }
+        }
+    }
+
+    private func open(_ data: Data, index: Int) {
+        let type = data.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "png" : "jpg"
+        let url = FileManager.default.temporaryDirectory.appending(path: "kobo-image-\(data.hashValue)-\(index).\(type)")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? data.write(to: url)
+        }
+        NSWorkspace.shared.open(url)
     }
 }

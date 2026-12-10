@@ -102,7 +102,7 @@ struct NextStep: Sendable, Hashable {
 }
 
 enum ChatItemKind: Sendable {
-    case user(text: String, imageCount: Int)
+    case user(text: String, images: [Data])
     case assistant(text: String)
     case tools([ToolUse])
     case nextStep(NextStep)

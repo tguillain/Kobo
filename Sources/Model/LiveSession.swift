@@ -94,8 +94,11 @@ final class LiveSession {
     }
 
     /// Sends a message, starting the process first if needed. `resume` is false only for a session whose file doesn't exist yet.
-    func send(_ text: String, resume: Bool) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    func send(_ text: String, images: [MessageImage] = [], resume: Bool) {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty, !images.isEmpty {
+            trimmed = images.count == 1 ? "Regarde cette image." : "Regarde ces images."
+        }
         guard !trimmed.isEmpty else {
             return
         }
@@ -109,7 +112,14 @@ final class LiveSession {
         }
         lastError = nil
         isBusy = true
-        write(["type": "user", "message": ["role": "user", "content": trimmed]])
+        if images.isEmpty {
+            write(["type": "user", "message": ["role": "user", "content": trimmed]])
+        } else {
+            let blocks: [[String: Any]] = images.map { image in
+                ["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": image.data.base64EncodedString()]]
+            } + [["type": "text", "text": trimmed]]
+            write(["type": "user", "message": ["role": "user", "content": blocks]])
+        }
     }
 
     /// Sends a message and waits until Claude's turn ends.

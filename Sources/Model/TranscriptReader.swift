@@ -39,7 +39,7 @@ actor TranscriptReader {
             guard !line.isToolResult, let text = line.text else {
                 return
             }
-            add(.user(text: text, imageCount: line.imageCount), date: line.timestamp)
+            add(.user(text: text, images: line.images.compactMap { Data(base64Encoded: $0) }), date: line.timestamp)
         case .assistant(let line):
             for text in line.texts {
                 add(.assistant(text: text))
