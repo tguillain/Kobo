@@ -985,14 +985,14 @@ private struct SessionCard: View {
         let tint = color.mix(with: .white, by: 0.55)
         switch state {
         case .waiting where isCompact:
-            Text(question ?? "T'attend")
+            Text(inlineMarkdown(question ?? "T'attend"))
                 .font(.system(size: 12))
                 .foregroundStyle(tint)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
         case .waiting:
             if let question {
-                Text(question)
+                Text(inlineMarkdown(question))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Color(hex: 0x18181A))
                     .lineLimit(3)

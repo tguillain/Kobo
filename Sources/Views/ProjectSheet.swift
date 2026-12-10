@@ -87,7 +87,7 @@ struct ProjectSheet: View {
     }
 
     private func subtitle(sessionCount: Int) -> String {
-        var parts = [repositoryPath.replacingOccurrences(of: NSHomeDirectory(), with: "~")]
+        var parts = [repositoryPath.replacingOccurrences(of: KoboPaths.home.path, with: "~")]
         parts.append(sessionCount == 1 ? "1 session" : "\(sessionCount) sessions")
         if let branch = GitInfo.branch(at: repositoryPath) {
             parts.append("branche \(branch)")
@@ -176,7 +176,7 @@ private struct WhereWeAreCard: View {
                         .textSelection(.enabled)
                         .opacity(isThinking ? 0.5 : 1)
                 } else if let fallback {
-                    Text(markdown(fallback))
+                    Text(inlineMarkdown(fallback))
                         .font(.system(size: 15))
                         .lineSpacing(3)
                         .lineLimit(8)
@@ -297,7 +297,7 @@ private struct JournalEntryCard: View {
                         .lineLimit(1)
                 }
                 if let reply = session.lastReply {
-                    Text(markdown(reply))
+                    Text(inlineMarkdown(reply))
                         .font(.system(size: 14))
                         .foregroundStyle(.primary.opacity(0.85))
                         .lineSpacing(2)
@@ -689,7 +689,7 @@ private struct SessionsTab: View {
     }
 }
 
-private func markdown(_ text: String) -> AttributedString {
+func inlineMarkdown(_ text: String) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
 }

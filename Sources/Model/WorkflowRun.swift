@@ -514,7 +514,7 @@ final class WorkflowHistory {
     private static let perProject = 20
 
     init() {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Kobo")
+        let folder = KoboPaths.appSupport
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         fileURL = folder.appending(path: "workflow-runs.json")
         if let data = try? Data(contentsOf: fileURL) {

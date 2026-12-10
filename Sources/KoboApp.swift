@@ -14,6 +14,7 @@ struct KoboApp: App {
                 .task {
                     WorkflowNotifier.shared.setUp()
                     store.start()
+                    AppUpdates.shared.start()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.shutDownLiveSessions()
@@ -34,6 +35,15 @@ struct KoboApp: App {
                     Text("Demander à chaque fois").tag("manual")
                 }
                 Divider()
+            }
+            CommandGroup(after: .appInfo) {
+                Button(AppUpdates.shared.menuTitle) {
+                    AppUpdates.shared.menuAction()
+                }
+                .disabled(AppUpdates.shared.updater.status == .checking || AppUpdates.shared.updater.status == .installing)
+                if let line = AppUpdates.shared.statusLine {
+                    Text(line)
+                }
             }
             CommandGroup(after: .appSettings) {
                 Toggle("Ouvrir Kōbō à l'ouverture de session", isOn: Binding(

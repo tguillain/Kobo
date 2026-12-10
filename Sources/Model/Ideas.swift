@@ -48,7 +48,7 @@ final class IdeaBoard {
     @ObservationIgnored private let fileURL: URL
 
     init() {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "Kobo")
+        let folder = KoboPaths.appSupport
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         fileURL = folder.appending(path: "ideas.json")
         if let data = try? Data(contentsOf: fileURL) {

@@ -82,7 +82,7 @@ final class LiveSession {
     @ObservationIgnored private var process: Process?
     @ObservationIgnored private var input: FileHandle?
 
-    static let claudeExecutable = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/claude")
+    static var claudeExecutable: URL { KoboPaths.claudeExecutable }
 
     init(sessionID: String, projectPath: String) {
         self.sessionID = sessionID

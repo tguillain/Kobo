@@ -82,7 +82,7 @@ struct SessionFile: Identifiable, Hashable, Sendable {
         if path.hasPrefix(prefix) {
             return String(path.dropFirst(prefix.count))
         }
-        return path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        return path.replacingOccurrences(of: KoboPaths.home.path, with: "~")
     }
 }
 
@@ -131,8 +131,7 @@ actor SessionFilesReader {
 
     init(sessionFile: URL, sessionID: String) {
         reader = LineReader(url: sessionFile)
-        historyFolder = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: ".claude/file-history")
+        historyFolder = KoboPaths.fileHistory
             .appending(path: sessionID)
     }
 

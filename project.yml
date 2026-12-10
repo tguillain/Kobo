@@ -9,12 +9,17 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+packages:
+  SelfUpdate:
+    path: Packages/SelfUpdate
 targets:
   Kobo:
     type: application
     platform: macOS
     sources:
       - Sources
+    dependencies:
+      - package: SelfUpdate
     info:
       path: Sources/Info.plist
       properties:

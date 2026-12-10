@@ -100,6 +100,7 @@ struct WorkflowWindow: View {
                     .textFieldStyle(.plain)
                     .font(Theme.rounded(17, weight: .heavy))
                     .frame(maxWidth: 340)
+                    .background(NoInitialFocus())
                 } else {
                     Text("Workflow")
                         .font(Theme.rounded(17, weight: .heavy))
@@ -1217,4 +1218,24 @@ private struct WindowDragArea: View {
             .contentShape(.rect)
             .gesture(WindowDragGesture())
     }
+}
+
+
+/// The window would otherwise open with the workflow's name selected, ready to be typed over.
+private struct NoInitialFocus: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        Task { @MainActor in
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if let window = view.window, window.firstResponder is NSTextView {
+                    window.makeFirstResponder(nil)
+                    return
+                }
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

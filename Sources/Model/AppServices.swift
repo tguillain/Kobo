@@ -45,6 +45,7 @@ final class LoginItem {
 final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendable {
     static let shared = WorkflowNotifier()
     private static let pathKey = "repositoryPath"
+    private static let updateKey = "update"
 
     func setUp() {
         UNUserNotificationCenter.current().delegate = self
@@ -74,11 +75,23 @@ final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendab
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: run.id.uuidString, content: content, trigger: nil))
     }
 
+    func notifyUpdate(_ summary: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Une nouvelle version de Kōbō est prête"
+        content.body = "\(summary). Clique pour l'installer."
+        content.userInfo = [Self.updateKey: true]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "kobo-update", content: content, trigger: nil))
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.content.userInfo[Self.updateKey] != nil {
+            await MainActor.run { AppUpdates.shared.install() }
+            return
+        }
         guard let path = response.notification.request.content.userInfo[Self.pathKey] as? String,
               var components = URLComponents(string: "kobo://workflow") else {
             return

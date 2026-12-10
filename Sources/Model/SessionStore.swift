@@ -60,7 +60,7 @@ final class SessionStore {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
     init() {
-        let root = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/projects")
+        let root = KoboPaths.claudeProjects
         scanner = SessionScanner(root: root)
         showClaudeDesktopSessions = UserDefaults.standard.bool(forKey: Self.showDesktopKey)
         pinnedPreviews = UserDefaults.standard.dictionary(forKey: Self.pinnedPreviewsKey) as? [String: String] ?? [:]
@@ -354,8 +354,7 @@ final class SessionStore {
             return nil
         }
         let folder = String(projectPath.map { $0.isLetter && $0.isASCII || $0.isNumber && $0.isASCII ? $0 : "-" })
-        let fileURL = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: ".claude/projects")
+        let fileURL = KoboPaths.claudeProjects
             .appending(path: folder)
             .appending(path: "\(id).jsonl")
         return SessionSummary(
