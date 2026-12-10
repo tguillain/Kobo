@@ -46,6 +46,7 @@ struct KoboApp: App {
                 }
             }
             CommandGroup(after: .appSettings) {
+                Toggle("Me notifier quand une session m'attend", isOn: $store.notifiesWhenSessionWaits)
                 Toggle("Ouvrir Kōbō à l'ouverture de session", isOn: Binding(
                     get: { loginItem.isEnabled },
                     set: { loginItem.setEnabled($0) }

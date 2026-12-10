@@ -117,6 +117,9 @@ private struct SessionContent: View {
             }
         }
         .background(Color(hex: 0x1B1B1E))
+        .background(WindowReader { window in
+            store.register(window: window, for: session.id)
+        })
         .task(id: session.id) {
             let model = TranscriptModel(fileURL: session.fileURL)
             transcript = model
@@ -812,5 +815,27 @@ private struct ModelMenu: View {
         }
         let version = parts.dropFirst().prefix { $0.allSatisfy(\.isNumber) && $0.count <= 2 }
         return ([family.capitalized] + (version.isEmpty ? [] : [version.joined(separator: ".")])).joined(separator: " ")
+    }
+}
+
+/// Hands over the window a view is shown in, once it is in one.
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ReportingView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ReportingView: NSView {
+        var onWindow: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindow?(window)
+        }
     }
 }

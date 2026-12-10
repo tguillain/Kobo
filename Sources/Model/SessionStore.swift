@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -75,6 +76,19 @@ final class SessionStore {
             return
         }
         triggers.start()
+        LiveSession.attentionHandler = { [weak self] live, attention in
+            self?.sessionNeedsAttention(live, attention)
+        }
+        NotificationCenter.default.addObserver(forName: .koboAnswerPermission, object: nil, queue: .main) { [weak self] note in
+            guard let info = note.userInfo, let sessionID = info["sessionID"] as? String,
+                  let permissionID = info["permissionID"] as? String else {
+                return
+            }
+            let allow = info["allow"] as? Bool == true
+            MainActor.assumeIsolated {
+                self?.answerPermission(sessionID: sessionID, permissionID: permissionID, allow: allow)
+            }
+        }
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -267,11 +281,80 @@ final class SessionStore {
             return existing
         }
         let session = LiveSession(sessionID: sessionID, projectPath: projectPath)
+        if notifiesWhenSessionWaits {
+            WorkflowNotifier.shared.requestPermission()
+        }
         session.sessionFile = self.session(id: sessionID)?.fileURL
         session.model = runSettings[sessionID]?["model"]
         session.effort = runSettings[sessionID]?["effort"]
         live[sessionID] = session
         return session
+    }
+
+    // MARK: Notifications
+
+    private static let notifyKey = "notifyWhenSessionWaits"
+
+    /// Tell with a notification when a session Kōbō runs asks for a permission or ends its turn.
+    var notifiesWhenSessionWaits: Bool = UserDefaults.standard.object(forKey: SessionStore.notifyKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(notifiesWhenSessionWaits, forKey: Self.notifyKey)
+        }
+    }
+
+    /// The window showing each session, to keep quiet about the one in front of the user.
+    @ObservationIgnored private var sessionWindows: [String: WeakWindow] = [:]
+
+    func register(window: NSWindow?, for sessionID: String) {
+        sessionWindows[sessionID] = WeakWindow(window: window)
+    }
+
+    private func isInFront(_ sessionID: String) -> Bool {
+        guard NSApp.isActive, let window = sessionWindows[sessionID]?.window else {
+            return false
+        }
+        return window.isKeyWindow
+    }
+
+    private func sessionNeedsAttention(_ live: LiveSession, _ attention: LiveSession.Attention) {
+        let id = live.sessionID
+        guard case .answered = attention else {
+            guard notifiesWhenSessionWaits, !isInFront(id),
+                  !workflowRuns.contains(where: { $0.sessionID == id }) else {
+                return
+            }
+            let summary = session(id: id)
+            let title = [summary?.title ?? "Session", URL(fileURLWithPath: live.projectPath).lastPathComponent]
+                .joined(separator: " · ")
+            switch attention {
+            case .permission(let request):
+                let detail = request.summary.map { " : \($0)" } ?? ""
+                WorkflowNotifier.shared.notifySession(
+                    id: id, title: title,
+                    body: "Claude demande à utiliser \(request.toolName)\(detail)",
+                    permissionID: request.id
+                )
+            case .turnEnded(let text, let isError):
+                let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let body = isError ? "S'est arrêtée : \(reply)" : (reply.isEmpty ? "Claude a fini, à toi." : String(reply.prefix(240)))
+                WorkflowNotifier.shared.notifySession(id: id, title: title, body: body, permissionID: nil)
+            case .answered:
+                break
+            }
+            return
+        }
+        WorkflowNotifier.shared.clearSession(id: id)
+    }
+
+    private func answerPermission(sessionID: String, permissionID: String, allow: Bool) {
+        guard let live = live[sessionID], let request = live.permissions.first(where: { $0.id == permissionID }) else {
+            return
+        }
+        if allow {
+            live.allow(request)
+        } else {
+            live.deny(request)
+        }
     }
 
     // MARK: Slash commands
@@ -445,4 +528,8 @@ final class SessionStore {
             session.stop()
         }
     }
+}
+
+struct WeakWindow {
+    weak var window: NSWindow?
 }

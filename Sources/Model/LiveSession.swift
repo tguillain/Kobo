@@ -152,6 +152,16 @@ final class LiveSession {
         }
     }
 
+    /// What happened that may need the user: Kōbō's store turns it into a notification.
+    enum Attention {
+        case permission(PermissionRequest)
+        case turnEnded(text: String, isError: Bool)
+        /// A permission was answered: its notification can go.
+        case answered
+    }
+
+    @ObservationIgnored nonisolated(unsafe) static var attentionHandler: (@MainActor (LiveSession, Attention) -> Void)?
+
     func allow(_ request: PermissionRequest, always: Bool = false) {
         onPermissionAnswer?(request, true)
         var response: [String: Any] = ["behavior": "allow", "updatedInput": request.input]
@@ -190,6 +200,7 @@ final class LiveSession {
 
     private func answer(_ request: PermissionRequest, with response: [String: Any]) {
         permissions.removeAll { $0.id == request.id }
+        Self.attentionHandler?(self, .answered)
         write([
             "type": "control_response",
             "response": ["subtype": "success", "request_id": request.id, "response": response],
@@ -357,6 +368,7 @@ final class LiveSession {
             )
             permissions.append(permission)
             onPermissionRequest?(permission)
+            Self.attentionHandler?(self, .permission(permission))
         case "control_cancel_request":
             if let requestID = object["request_id"] as? String {
                 permissions.removeAll { $0.id == requestID }
@@ -377,6 +389,7 @@ final class LiveSession {
                 lastError = text
             }
             endTurn(TurnResult(text: text, isError: isError))
+            Self.attentionHandler?(self, .turnEnded(text: text, isError: isError))
         default:
             return
         }

@@ -46,9 +46,46 @@ final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendab
     static let shared = WorkflowNotifier()
     private static let pathKey = "repositoryPath"
     private static let updateKey = "update"
+    private static let sessionKey = "sessionID"
+    private static let permissionKey = "permissionID"
+    private static let permissionCategory = "kobo-permission"
+    private static let allowAction = "allow"
+    private static let denyAction = "deny"
 
     func setUp() {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([
+            UNNotificationCategory(
+                identifier: Self.permissionCategory,
+                actions: [
+                    UNNotificationAction(identifier: Self.allowAction, title: "Autoriser"),
+                    UNNotificationAction(identifier: Self.denyAction, title: "Refuser", options: .destructive),
+                ],
+                intentIdentifiers: []
+            ),
+        ])
+    }
+
+    /// A session waits for the user: a permission to give (with Autoriser / Refuser) or the end of Claude's turn.
+    /// One notification per session, the newest replacing the last.
+    func notifySession(id: String, title: String, body: String, permissionID: String?) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.threadIdentifier = id
+        var info: [String: String] = [Self.sessionKey: id]
+        if let permissionID {
+            info[Self.permissionKey] = permissionID
+            content.categoryIdentifier = Self.permissionCategory
+        }
+        content.userInfo = info
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "session-\(id)", content: content, trigger: nil))
+    }
+
+    func clearSession(id: String) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["session-\(id)"])
     }
 
     /// Asked the first time a workflow starts, when a notification may follow.
@@ -88,8 +125,23 @@ final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendab
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.content.userInfo[Self.updateKey] != nil {
+        let info = response.notification.request.content.userInfo
+        if info[Self.updateKey] != nil {
             await MainActor.run { AppUpdates.shared.install() }
+            return
+        }
+        if let sessionID = info[Self.sessionKey] as? String {
+            let permissionID = info[Self.permissionKey] as? String
+            let action = response.actionIdentifier
+            await MainActor.run {
+                if let permissionID, action == Self.allowAction || action == Self.denyAction {
+                    NotificationCenter.default.post(name: .koboAnswerPermission, object: nil, userInfo: [
+                        "sessionID": sessionID, "permissionID": permissionID, "allow": action == Self.allowAction,
+                    ])
+                } else if let url = URL(string: "kobo://session/\(sessionID)") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
             return
         }
         guard let path = response.notification.request.content.userInfo[Self.pathKey] as? String,
@@ -120,4 +172,9 @@ enum IslandReporter {
         request.httpBody = body
         URLSession.shared.dataTask(with: request).resume()
     }
+}
+
+extension Notification.Name {
+    /// Autoriser or Refuser was clicked on a permission notification.
+    static let koboAnswerPermission = Notification.Name("koboAnswerPermission")
 }
