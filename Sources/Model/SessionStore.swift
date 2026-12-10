@@ -7,9 +7,28 @@ final class SessionStore {
     private static let showDesktopKey = "showClaudeDesktopSessions"
     private static let pinnedPreviewsKey = "pinnedPreviews"
     private static let showPinnedKey = "showPinnedPreviews"
+    private static let titlesKey = "sessionTitles"
+    private static let archivedKey = "archivedSessions"
     private static let refreshInterval: Duration = .seconds(2)
 
+    /// Every session found, with the names given in Kōbō applied.
     private(set) var sessions: [SessionSummary] = []
+    @ObservationIgnored private var scannedSessions: [SessionSummary] = []
+
+    /// Names given in Kōbō: session id → title. Kept apart from Claude's files, where Claude Desktop writes back its own.
+    private(set) var customTitles: [String: String] {
+        didSet {
+            UserDefaults.standard.set(customTitles, forKey: Self.titlesKey)
+            applyTitles()
+        }
+    }
+
+    /// Sessions put away: session id → when. A session that moves again after that comes back by itself.
+    private(set) var archivedAt: [String: Date] {
+        didSet {
+            UserDefaults.standard.set(archivedAt.mapValues(\.timeIntervalSince1970), forKey: Self.archivedKey)
+        }
+    }
     private(set) var now = Date()
     private(set) var hasScanned = false
     private(set) var live: [String: LiveSession] = [:]
@@ -46,6 +65,9 @@ final class SessionStore {
         showClaudeDesktopSessions = UserDefaults.standard.bool(forKey: Self.showDesktopKey)
         pinnedPreviews = UserDefaults.standard.dictionary(forKey: Self.pinnedPreviewsKey) as? [String: String] ?? [:]
         showPinnedPreviews = UserDefaults.standard.object(forKey: Self.showPinnedKey) as? Bool ?? true
+        customTitles = UserDefaults.standard.dictionary(forKey: Self.titlesKey) as? [String: String] ?? [:]
+        archivedAt = (UserDefaults.standard.dictionary(forKey: Self.archivedKey) as? [String: Double] ?? [:])
+            .mapValues { Date(timeIntervalSince1970: $0) }
     }
 
     func start() {
@@ -63,16 +85,66 @@ final class SessionStore {
 
     func refresh() async {
         let scanned = await scanner.scan()
-        sessions = scanned
+        scannedSessions = scanned
+        applyTitles()
         now = Date()
         hasScanned = true
         triggers.sessionsScanned(scanned)
     }
 
+    private func applyTitles() {
+        sessions = scannedSessions.map { session in
+            guard let title = customTitles[session.id] else {
+                return session
+            }
+            var renamed = session
+            renamed.title = title
+            return renamed
+        }
+    }
+
+    /// Sessions shown on the canvas and in the project pages, archived ones left out.
     var visibleSessions: [SessionSummary] {
+        shownSessions.filter { !isArchived($0) }
+    }
+
+    private var shownSessions: [SessionSummary] {
         sessions.filter { session in
             !session.isScratchWorkspace && (showClaudeDesktopSessions || !session.isFromClaudeDesktop)
         }
+    }
+
+    func isArchived(_ session: SessionSummary) -> Bool {
+        guard let date = archivedAt[session.id], live[session.id]?.isRunning != true else {
+            return false
+        }
+        return session.lastActivity <= date
+    }
+
+    func archivedSessions(in repositoryPath: String) -> [SessionSummary] {
+        shownSessions
+            .filter { $0.repositoryPath == repositoryPath && isArchived($0) }
+            .sorted { $0.lastActivity > $1.lastActivity }
+    }
+
+    func archive(_ sessions: [SessionSummary]) {
+        for session in sessions {
+            archivedAt[session.id] = max(Date(), session.lastActivity)
+        }
+    }
+
+    func unarchive(_ session: SessionSummary) {
+        archivedAt[session.id] = nil
+    }
+
+    func hasCustomTitle(_ session: SessionSummary) -> Bool {
+        customTitles[session.id] != nil
+    }
+
+    /// Names the session in Kōbō; an empty name gives it back the one Claude chose.
+    func rename(_ session: SessionSummary, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        customTitles[session.id] = trimmed.isEmpty ? nil : trimmed
     }
 
     var hiddenDesktopSessionCount: Int {
@@ -82,7 +154,8 @@ final class SessionStore {
     /// Projects on the canvas: those with sessions, and those that only have ideas so far.
     var projects: [ProjectGroup] {
         var grouped = Dictionary(grouping: visibleSessions, by: \.repositoryPath)
-        for path in ideas.projectPaths where grouped[path] == nil {
+        let archivedProjects = shownSessions.filter(isArchived).map(\.repositoryPath)
+        for path in ideas.projectPaths + archivedProjects where grouped[path] == nil {
             grouped[path] = []
         }
         return grouped

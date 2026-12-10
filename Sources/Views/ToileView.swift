@@ -745,6 +745,14 @@ private struct ProjectColumn: View {
             Button("Nouvelle session dans \(project.name)") {
                 openWindow(value: store.newSession(in: project.path))
             }
+            if !sleeping.isEmpty {
+                Divider()
+                Button(sleeping.count == 1 ? "Archiver la session qui dort" : "Archiver les \(sleeping.count) sessions qui dorment") {
+                    withAnimation(.snappy) {
+                        store.archive(sleeping)
+                    }
+                }
+            }
         }
     }
 
@@ -790,7 +798,19 @@ private struct ProjectColumn: View {
     private func free(style: ProjectStyle, active: [SessionSummary], sleeping: [SessionSummary], visibleSleeping: [SessionSummary], ideas: [Idea]) -> some View {
         VStack(alignment: .leading, spacing: 40) {
             header(style: style, tileSize: 44, fontSize: 18)
-                .padding(.bottom, 26)
+                .padding(.bottom, project.sessions.isEmpty && ideas.isEmpty ? 0 : 26)
+            if project.sessions.isEmpty && ideas.isEmpty {
+                let count = store.archivedSessions(in: project.path).count
+                if count > 0 {
+                    Button(count == 1 ? "1 session archivée" : "\(count) sessions archivées", action: onOpen)
+                        .buttonStyle(.plain)
+                        .font(.callout)
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.leading, 56)
+                        .padding(.top, -30)
+                        .help("Ouvrir la fiche pour les retrouver")
+                }
+            }
 
             ForEach(active) { session in
                 SessionCard(session: session)
@@ -951,6 +971,7 @@ private struct SessionCard: View {
             .offset(y: isHovered ? -3 : 0)
         }
         .buttonStyle(.plain)
+        .sessionMenu(session)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.2)) {
                 isHovered = hovering
@@ -1066,6 +1087,7 @@ private struct SessionCard: View {
 
 /// The sleeping sessions of a tidied project, stacked like a deck until opened.
 private struct SleepingPile: View {
+    @Environment(SessionStore.self) private var store
     let sessions: [SessionSummary]
     @State private var isOpen = false
 
@@ -1116,6 +1138,13 @@ private struct SleepingPile: View {
             }
             .buttonStyle(.plain)
             .help("Montrer les sessions qui dorment")
+            .contextMenu {
+                Button("Archiver ces \(sessions.count) sessions") {
+                    withAnimation(.snappy) {
+                        store.archive(sessions)
+                    }
+                }
+            }
         }
     }
 }

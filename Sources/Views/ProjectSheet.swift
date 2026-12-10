@@ -38,7 +38,7 @@ struct ProjectSheet: View {
 
     var body: some View {
         let style = ProjectStyle(projectName: name)
-        let sessions = store.sessions(ofRepository: repositoryPath)
+        let sessions = store.sessions(ofRepository: repositoryPath).filter { !store.isArchived($0) }
 
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 16) {
@@ -537,6 +537,7 @@ private struct SessionsTab: View {
     let accent: Color
 
     @State private var worktrees: [WorktreeStatus] = []
+    @State private var showsArchived = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -573,7 +574,9 @@ private struct SessionsTab: View {
                             row(session)
                         }
                         .buttonStyle(.plain)
+                        .sessionMenu(session)
                     }
+                    archivedSection
                 }
             }
             .scrollIndicators(.never)
@@ -598,6 +601,48 @@ private struct SessionsTab: View {
             }
         }
         .task { await loadWorktrees() }
+    }
+
+    /// Sessions put away, folded by default, each one back on the canvas with a click.
+    @ViewBuilder
+    private var archivedSection: some View {
+        let archived = store.archivedSessions(in: repositoryPath)
+        if !archived.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(.snappy) { showsArchived.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(archived.count == 1 ? "1 SESSION ARCHIVÉE" : "\(archived.count) SESSIONS ARCHIVÉES")
+                        Image(systemName: showsArchived ? "chevron.up" : "chevron.down")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                if showsArchived {
+                    ForEach(archived) { session in
+                        HStack(spacing: 10) {
+                            Button {
+                                openWindow(value: session.id)
+                            } label: {
+                                row(session)
+                            }
+                            .buttonStyle(.plain)
+                            .sessionMenu(session)
+                            Button("Remettre") {
+                                withAnimation(.snappy) { store.unarchive(session) }
+                            }
+                            .help("Remettre « \(session.title) » sur la toile")
+                        }
+                        .opacity(0.75)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14)
+        }
     }
 
     private func loadWorktrees() async {

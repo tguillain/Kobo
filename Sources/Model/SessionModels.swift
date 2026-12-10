@@ -24,7 +24,7 @@ struct SessionSummary: Identifiable, Hashable, Sendable {
     let id: String
     let fileURL: URL
     let projectPath: String
-    let title: String
+    var title: String
     let lastActivity: Date
     let lastTurn: LastTurn
     let entrypoint: String?
