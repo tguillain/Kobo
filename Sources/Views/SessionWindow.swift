@@ -87,8 +87,6 @@ private struct SessionContent: View {
                     conversation(style: style)
                     composer(style: style)
                 }
-                .blur(radius: isDropTarget ? 12 : 0)
-                .clipped()
                 .frame(minWidth: 380, maxWidth: .infinity)
                 .overlay {
                     if isDropTarget {
@@ -661,15 +659,17 @@ private struct SentImages: View {
     }
 }
 
-/// Frosted glass over the conversation while a picture or document is dragged above it.
+/// Frosted glass inside the dashed frame while a picture or document is dragged above the conversation:
+/// only what lies under the frame is blurred, the edges of the conversation stay sharp around it.
 private struct DropGlass: View {
     let accent: Color
+    private let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
     var body: some View {
         ZStack {
-            // The conversation underneath is blurred; this only frosts and tints it a little.
-            Color.white.opacity(0.04)
-            accent.opacity(0.06)
+            InWindowBlur()
+                .clipShape(shape)
+            shape.fill(accent.opacity(0.08))
             VStack(spacing: 12) {
                 Image(systemName: "paperclip")
                     .font(.system(size: 30, weight: .semibold))
@@ -682,10 +682,22 @@ private struct DropGlass: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(accent.opacity(0.7), style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
-                .padding(14)
+            shape.strokeBorder(accent.opacity(0.7), style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
         }
+        .padding(14)
         .allowsHitTesting(false)
     }
+}
+
+/// AppKit's blur of what is under the view inside the window (SwiftUI's materials blur what is behind the window).
+private struct InWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .withinWindow
+        view.material = .hudWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
