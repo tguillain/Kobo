@@ -87,17 +87,16 @@ private struct SessionContent: View {
                     conversation(style: style)
                     composer(style: style)
                 }
+                .blur(radius: isDropTarget ? 12 : 0)
+                .clipped()
                 .frame(minWidth: 380, maxWidth: .infinity)
                 .overlay {
                     if isDropTarget {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(style.color, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
-                            .background(style.color.opacity(0.06), in: .rect(cornerRadius: 16, style: .continuous))
-                            .overlay(Label("Joindre au message", systemImage: "paperclip").font(.headline))
-                            .padding(10)
-                            .allowsHitTesting(false)
+                        DropGlass(accent: style.color)
+                            .transition(.opacity)
                     }
                 }
+                .animation(.easeOut(duration: 0.18), value: isDropTarget)
                 .dropDestination(for: URL.self) { urls, _ in
                     let added = urls.compactMap(Attachment.file)
                     withAnimation(.snappy) { attachments += added }
@@ -659,5 +658,34 @@ private struct SentImages: View {
             try? data.write(to: url)
         }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// Frosted glass over the conversation while a picture or document is dragged above it.
+private struct DropGlass: View {
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            // The conversation underneath is blurred; this only frosts and tints it a little.
+            Color.white.opacity(0.04)
+            accent.opacity(0.06)
+            VStack(spacing: 12) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(accent.mix(with: .white, by: 0.35))
+                    .frame(width: 64, height: 64)
+                    .background(.white.opacity(0.08), in: .circle)
+                Text("Joindre au message")
+                    .font(Theme.rounded(17))
+                Text("Images, captures ou documents")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(accent.opacity(0.7), style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
+                .padding(14)
+        }
+        .allowsHitTesting(false)
     }
 }
