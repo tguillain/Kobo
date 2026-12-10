@@ -47,6 +47,8 @@ private struct SessionContent: View {
     @State private var transcript: TranscriptModel?
     @State private var draft = ""
     @State private var attachments: [Attachment] = []
+    @State private var slashSelection = 0
+    @State private var slashDismissed: String?
     @State private var isDropTarget = false
     @FocusState private var composerFocused: Bool
     @State private var outputs: SessionOutputsModel?
@@ -283,7 +285,18 @@ private struct SessionContent: View {
         let isBusy = live?.isBusy == true
         let canSend = (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !isBusy
 
+        let matches = slashMatches
         return VStack(alignment: .leading, spacing: 6) {
+            if let matches {
+                SlashCommandList(
+                    commands: matches,
+                    selection: min(slashSelection, max(matches.count - 1, 0)),
+                    isLoading: store.isLoadingSlashCommands(in: session.projectPath),
+                    accent: style.color,
+                    onPick: pickSlashCommand
+                )
+                .padding(.bottom, 4)
+            }
             if !attachments.isEmpty {
                 AttachmentStrip(attachments: $attachments)
             }
@@ -332,6 +345,24 @@ private struct SessionContent: View {
         .background(PasteAttachmentsMonitor(isActive: composerFocused) { pasted in
             withAnimation(.snappy) { attachments += pasted }
         })
+        .background(SlashKeysMonitor(isActive: composerFocused && matches != nil) { key in
+            let count = matches?.count ?? 0
+            switch key {
+            case .up: slashSelection = max(0, min(slashSelection, count - 1) - 1)
+            case .down: slashSelection = min(count - 1, slashSelection + 1)
+            case .pick:
+                if let matches, !matches.isEmpty {
+                    pickSlashCommand(matches[min(slashSelection, matches.count - 1)])
+                }
+            case .close: slashDismissed = draft
+            }
+        })
+        .onChange(of: draft) { _, text in
+            slashSelection = 0
+            if text.hasPrefix("/") {
+                store.loadSlashCommands(in: session.projectPath)
+            }
+        }
         .font(.body)
         .padding(.leading, 10)
         .padding(.trailing, 8)
@@ -372,6 +403,21 @@ private struct SessionContent: View {
         let resume = store.session(id: session.id) != nil
         pendingMessage = (message, images.map(\.data), userCount(in: transcript?.items ?? []))
         store.liveSession(for: session.id, projectPath: session.projectPath).send(message, images: images, resume: resume)
+    }
+
+    /// The commands for what is typed after a leading « / », until a space; nil when the list is closed.
+    private var slashMatches: [SlashCommand]? {
+        guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n"), slashDismissed != draft else {
+            return nil
+        }
+        let commands = store.slashCommands[session.projectPath] ?? []
+        return Array(SlashCommand.matching(String(draft.dropFirst()), in: commands).prefix(60))
+    }
+
+    private func pickSlashCommand(_ command: SlashCommand) {
+        draft = "/\(command.name) "
+        slashDismissed = nil
+        composerFocused = true
     }
 
     private func chooseFiles() {

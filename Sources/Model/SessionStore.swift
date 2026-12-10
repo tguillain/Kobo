@@ -274,6 +274,32 @@ final class SessionStore {
         return session
     }
 
+    // MARK: Slash commands
+
+    /// The commands Claude Code offers in each folder, asked once per run of Kōbō.
+    private(set) var slashCommands: [String: [SlashCommand]] = [:]
+    @ObservationIgnored private var loadingSlashCommands: Set<String> = []
+
+    func isLoadingSlashCommands(in folder: String) -> Bool {
+        loadingSlashCommands.contains(folder) && slashCommands[folder] == nil
+    }
+
+    func loadSlashCommands(in folder: String) {
+        guard slashCommands[folder] == nil, !loadingSlashCommands.contains(folder) else {
+            return
+        }
+        loadingSlashCommands.insert(folder)
+        Task {
+            let commands = await SlashCommand.load(in: folder)
+            slashCommands[folder] = commands
+            if commands.isEmpty {
+                // Nothing came back (Claude Code missing or slow): try again next time « / » is typed.
+                slashCommands[folder] = nil
+            }
+            loadingSlashCommands.remove(folder)
+        }
+    }
+
     // MARK: Model and effort
 
     private static let runSettingsKey = "sessionRunSettings"

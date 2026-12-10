@@ -97,7 +97,7 @@ enum TranscriptEntry {
             }
         }
 
-        let visibleTexts = texts.filter { !isMachineText($0) }
+        let visibleTexts = texts.map(commandText).filter { !isMachineText($0) }
         let joined = visibleTexts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
 
         return UserLine(
@@ -173,6 +173,25 @@ enum TranscriptEntry {
             choices = actions.filter { $0["action"] == nil }.compactMap { $0["label"] as? String }
         }
         return NextStep(recap: recap, question: question?.isEmpty == true ? nil : question, choices: Array(choices.prefix(3)))
+    }
+
+    /// A slash command as Claude Code records it (`<command-name>/hello</command-name><command-args>…`),
+    /// written back the way it was typed: « /hello … ».
+    private static func commandText(_ text: String) -> String {
+        guard let name = tag("command-name", in: text) else {
+            return text
+        }
+        let arguments = tag("command-args", in: text) ?? ""
+        return arguments.isEmpty ? name : "\(name) \(arguments)"
+    }
+
+    private static func tag(_ name: String, in text: String) -> String? {
+        guard let start = text.range(of: "<\(name)>"),
+              let end = text.range(of: "</\(name)>", range: start.upperBound..<text.endIndex) else {
+            return nil
+        }
+        let value = text[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     /// Text injected by the harness rather than typed by a person.

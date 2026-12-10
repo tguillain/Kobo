@@ -384,7 +384,7 @@ final class LiveSession {
 }
 
 /// Splits a pipe's output into lines as it arrives, keeping a partial last line until its end comes.
-private final class PipeLines: @unchecked Sendable {
+final class PipeLines: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = Data()
     private let onLine: @Sendable (String) -> Void
