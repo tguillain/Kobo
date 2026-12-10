@@ -111,4 +111,6 @@ enum ChatItemKind: Sendable {
 struct ChatItem: Identifiable, Sendable {
     let id: Int
     let kind: ChatItemKind
+    /// When the line was written, if the file says.
+    var date: Date? = nil
 }

@@ -53,6 +53,9 @@ private struct SessionContent: View {
     @State private var previewPath: String?
     @State private var previewVersion: Int?
     @State private var dismissedNextStep: Int?
+    @State private var dismissedReview: Int?
+    /// The message just sent, shown at once until it appears in the session file.
+    @State private var pendingMessage: (text: String, afterUserCount: Int)?
 
     private var live: LiveSession? {
         store.live[session.id]
@@ -190,7 +193,25 @@ private struct SessionContent: View {
                             ChatItemView(item: item, accent: style.color, onShowFile: showFile)
                         }
                     }
-                    if live?.isBusy != true, let (id, step) = pendingNextStep(in: transcript.items), id != dismissedNextStep {
+                    if let pendingMessage, userCount(in: transcript.items) <= pendingMessage.afterUserCount {
+                        ChatItemView(item: ChatItem(id: -1, kind: .user(text: pendingMessage.text, imageCount: 0)), accent: style.color, onShowFile: showFile)
+                            .opacity(0.7)
+                    }
+                    if live?.isBusy != true, pendingMessage == nil, let changes = TurnChanges.last(in: transcript.items), changes.id != dismissedReview {
+                        TurnReviewCard(
+                            changes: changes,
+                            projectPath: session.projectPath,
+                            sessionID: session.id,
+                            accent: style.color,
+                            onShowFile: showFile,
+                            onCommit: { files in
+                                let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+                                reply("Commite les changements de ce tour (\(names)) avec un message qui suit les habitudes du dépôt. Ne pousse pas.")
+                            },
+                            onDismiss: { withAnimation(.snappy) { dismissedReview = changes.id } }
+                        )
+                    }
+                    if live?.isBusy != true, pendingMessage == nil, let (id, step) = pendingNextStep(in: transcript.items), id != dismissedNextStep {
                         NextStepBox(step: step, accent: style.color, onChoose: reply) {
                             withAnimation(.snappy) { dismissedNextStep = id }
                         }
@@ -226,6 +247,16 @@ private struct SessionContent: View {
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
+            .onChange(of: userCount(in: transcript.items)) { _, count in
+                if let pending = pendingMessage, count > pending.afterUserCount {
+                    pendingMessage = nil
+                }
+            }
+            .onChange(of: live?.lastError) { _, error in
+                if error != nil {
+                    pendingMessage = nil
+                }
+            }
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -297,7 +328,14 @@ private struct SessionContent: View {
             return
         }
         let resume = store.session(id: session.id) != nil
+        pendingMessage = (text, userCount(in: transcript?.items ?? []))
         store.liveSession(for: session.id, projectPath: session.projectPath).send(text, resume: resume)
+    }
+
+    private func userCount(in items: [ChatItem]) -> Int {
+        items.reduce(0) { count, item in
+            if case .user = item.kind { count + 1 } else { count }
+        }
     }
 
     /// The box Claude left at the end of its last turn, as long as nobody has answered since.

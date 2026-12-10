@@ -39,7 +39,7 @@ actor TranscriptReader {
             guard !line.isToolResult, let text = line.text else {
                 return
             }
-            add(.user(text: text, imageCount: line.imageCount))
+            add(.user(text: text, imageCount: line.imageCount), date: line.timestamp)
         case .assistant(let line):
             for text in line.texts {
                 add(.assistant(text: text))
@@ -51,15 +51,15 @@ actor TranscriptReader {
                 return
             }
             if case .tools(let previous) = items.last?.kind {
-                items[items.count - 1] = ChatItem(id: items[items.count - 1].id, kind: .tools(previous + line.tools))
+                items[items.count - 1] = ChatItem(id: items[items.count - 1].id, kind: .tools(previous + line.tools), date: line.timestamp)
             } else {
-                add(.tools(line.tools))
+                add(.tools(line.tools), date: line.timestamp)
             }
         }
     }
 
-    private func add(_ kind: ChatItemKind) {
-        items.append(ChatItem(id: nextID, kind: kind))
+    private func add(_ kind: ChatItemKind, date: Date? = nil) {
+        items.append(ChatItem(id: nextID, kind: kind, date: date))
         nextID += 1
     }
 }
