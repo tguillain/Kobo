@@ -85,7 +85,9 @@ struct SlashCommand: Identifiable, Hashable, Sendable {
         let starts = commands.filter {
             $0.name.lowercased().hasPrefix(query) || $0.name.lowercased().split(separator: ":").last?.hasPrefix(query) == true
         }
-        let contains = commands.filter { !starts.contains($0) && $0.name.lowercased().contains(query) }
+        let contains = commands
+            .filter { !starts.contains($0) && $0.name.lowercased().contains(query) }
+            .sorted { $0.name.count < $1.name.count }
         return starts + contains
     }
 }
@@ -129,21 +131,19 @@ struct SlashCommandList: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
+                        // Each row is known by its command, not its place: a row moved by the filter must redraw.
+                        VStack(alignment: .leading, spacing: 2) {
                             ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
-                                Button {
-                                    onPick(command)
-                                } label: {
-                                    row(command, isSelected: index == selection)
-                                }
-                                .buttonStyle(.plain)
-                                .id(index)
+                                row(command, isSelected: index == selection)
+                                    .onTapGesture { onPick(command) }
                             }
                         }
                         .padding(6)
                     }
                     .onChange(of: selection) { _, index in
-                        proxy.scrollTo(index)
+                        if commands.indices.contains(index) {
+                            proxy.scrollTo(commands[index].id)
+                        }
                     }
                 }
             }
