@@ -268,8 +268,40 @@ final class SessionStore {
         }
         let session = LiveSession(sessionID: sessionID, projectPath: projectPath)
         session.sessionFile = self.session(id: sessionID)?.fileURL
+        session.model = runSettings[sessionID]?["model"]
+        session.effort = runSettings[sessionID]?["effort"]
         live[sessionID] = session
         return session
+    }
+
+    // MARK: Model and effort
+
+    private static let runSettingsKey = "sessionRunSettings"
+
+    /// The model and effort chosen for a session in Kōbō: session id → ["model": "opus", "effort": "high"].
+    private(set) var runSettings: [String: [String: String]] = UserDefaults.standard.dictionary(forKey: SessionStore.runSettingsKey) as? [String: [String: String]] ?? [:] {
+        didSet {
+            UserDefaults.standard.set(runSettings, forKey: Self.runSettingsKey)
+        }
+    }
+
+    func chosenModel(for sessionID: String) -> String? {
+        runSettings[sessionID]?["model"]
+    }
+
+    func chosenEffort(for sessionID: String) -> String? {
+        runSettings[sessionID]?["effort"]
+    }
+
+    /// Picks the model (nil: Claude Code's default) for a session; it applies from the next message.
+    func setModel(_ model: String?, for sessionID: String) {
+        runSettings[sessionID, default: [:]]["model"] = model
+        live[sessionID]?.model = model
+    }
+
+    func setEffort(_ effort: String?, for sessionID: String) {
+        runSettings[sessionID, default: [:]]["effort"] = effort
+        live[sessionID]?.effort = effort
     }
 
     // MARK: Permissions

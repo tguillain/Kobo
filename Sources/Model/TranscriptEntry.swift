@@ -25,6 +25,8 @@ enum TranscriptEntry {
         var nextStep: NextStep? = nil
         let stopReason: String?
         let timestamp: Date?
+        /// The model that wrote the line, like claude-opus-5-5.
+        var model: String? = nil
     }
 
     private static let needles: [Data] = [
@@ -151,7 +153,8 @@ enum TranscriptEntry {
             tools: tools,
             nextStep: nextStep,
             stopReason: message?["stop_reason"] as? String,
-            timestamp: date(from: object["timestamp"])
+            timestamp: date(from: object["timestamp"]),
+            model: (message?["model"] as? String).flatMap { $0.hasPrefix("claude-") ? $0 : nil }
         )
     }
 

@@ -176,6 +176,7 @@ private struct SessionContent: View {
                 .foregroundStyle(Theme.secondaryText)
             }
             Spacer()
+            ModelMenu(session: session)
             Button {
                 withAnimation(.snappy) {
                     showsPreview = !(showsPreview ?? false)
@@ -700,4 +701,70 @@ private struct InWindowBlur: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+/// The model and effort of a session, picked in its header; a change applies from the next message.
+private struct ModelMenu: View {
+    @Environment(SessionStore.self) private var store
+    let session: SessionSummary
+
+    private static let models: [(alias: String, name: String)] = [
+        ("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"),
+    ]
+    private static let efforts: [(level: String, name: String)] = [
+        ("low", "Bas"), ("medium", "Moyen"), ("high", "Élevé"), ("xhigh", "Très élevé"), ("max", "Max"),
+    ]
+
+    var body: some View {
+        let model = store.chosenModel(for: session.id)
+        let effort = store.chosenEffort(for: session.id)
+
+        Menu {
+            Picker("Modèle", selection: Binding(
+                get: { model ?? "" },
+                set: { store.setModel($0.isEmpty ? nil : $0, for: session.id) }
+            )) {
+                Text("Celui de Claude Code").tag("")
+                ForEach(Self.models, id: \.alias) { Text($0.name).tag($0.alias) }
+            }
+            .pickerStyle(.inline)
+            Picker("Effort", selection: Binding(
+                get: { effort ?? "" },
+                set: { store.setEffort($0.isEmpty ? nil : $0, for: session.id) }
+            )) {
+                Text("Celui de Claude Code").tag("")
+                ForEach(Self.efforts, id: \.level) { Text($0.name).tag($0.level) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Text("S'applique à partir du prochain message.")
+        } label: {
+            Label(label(model: model, effort: effort), systemImage: "cpu")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .help("Modèle et effort de cette session")
+    }
+
+    private func label(model: String?, effort: String?) -> String {
+        let modelName = model.flatMap { alias in Self.models.first { $0.alias == alias }?.name }
+            ?? session.model.map(Self.displayName)
+            ?? "Modèle"
+        guard let effort, let effortName = Self.efforts.first(where: { $0.level == effort })?.name else {
+            return modelName
+        }
+        return "\(modelName) · \(effortName)"
+    }
+
+    /// claude-opus-5-5 → « Opus 5.5 ».
+    static func displayName(_ id: String) -> String {
+        let parts = id.split(separator: "-").dropFirst()
+        guard let family = parts.first else {
+            return id
+        }
+        let version = parts.dropFirst().prefix { $0.allSatisfy(\.isNumber) && $0.count <= 2 }
+        return ([family.capitalized] + (version.isEmpty ? [] : [version.joined(separator: ".")])).joined(separator: " ")
+    }
 }

@@ -67,6 +67,7 @@ struct SummaryAccumulator: Sendable {
     private var lastTurn: LastTurn = .none
     private var lastAssistantText: String?
     private var lastTool: ToolUse?
+    private var model: String?
     private var changedFiles: [String] = []
     private static let replyLimit = 1200
     private static let fileLimit = 8
@@ -88,6 +89,7 @@ struct SummaryAccumulator: Sendable {
                 }
             }
         case .assistant(let line):
+            model = line.model ?? model
             if let text = line.texts.last {
                 lastAssistantText = text
             }
@@ -124,6 +126,7 @@ struct SummaryAccumulator: Sendable {
             gitBranch: gitBranch,
             lastAssistantText: lastAssistantText.map(Self.firstLine),
             lastTool: lastTool,
+            model: model,
             lastReply: lastAssistantText.map(Self.reply),
             changedFiles: changedFiles
         )

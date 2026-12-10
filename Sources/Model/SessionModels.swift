@@ -31,6 +31,8 @@ struct SessionSummary: Identifiable, Hashable, Sendable {
     let gitBranch: String?
     let lastAssistantText: String?
     let lastTool: ToolUse?
+    /// The model of Claude's last answer, like claude-opus-5-5.
+    var model: String? = nil
     /// Claude's last message in full (trimmed to a few paragraphs), used as the session's entry in the project journal.
     var lastReply: String? = nil
     /// Files the session wrote, most recent last.

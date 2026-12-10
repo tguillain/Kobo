@@ -60,6 +60,11 @@ final class LiveSession {
     /// The permission mode Claude Code runs in (`auto`, `acceptEdits`…); nil keeps Claude Code's own default.
     /// For a resumed session, the mode it last ran in is read from `sessionFile` when this is nil.
     var permissionMode: String?
+    /// The model and effort chosen in Kōbō (`opus`, `high`…); nil keeps Claude Code's own.
+    /// A change while the process runs takes effect with the next message, which restarts it on the same conversation.
+    var model: String?
+    var effort: String?
+    @ObservationIgnored private var launchedWith: (model: String?, effort: String?)?
     var sessionFile: URL?
     /// For a workflow's session: tools that must still be asked for, whatever the mode.
     var alwaysAskTools: [String] = []
@@ -102,9 +107,13 @@ final class LiveSession {
         guard !trimmed.isEmpty else {
             return
         }
+        let mustRelaunch = isRunning && (launchedWith?.model != model || launchedWith?.effort != effort)
+        if mustRelaunch {
+            stop()
+        }
         if !isRunning {
             do {
-                try launch(resume: resume)
+                try launch(resume: resume || mustRelaunch)
             } catch {
                 lastError = "Impossible de lancer Claude Code : \(error.localizedDescription)"
                 return
@@ -207,6 +216,13 @@ final class LiveSession {
         if let mode, mode != "default", mode != "manual" {
             process.arguments? += ["--permission-mode", mode]
         }
+        if let model {
+            process.arguments? += ["--model", model]
+        }
+        if let effort {
+            process.arguments? += ["--effort", effort]
+        }
+        launchedWith = (model, effort)
         if !alwaysAskTools.isEmpty,
            let settings = try? JSONSerialization.data(withJSONObject: ["permissions": ["ask": alwaysAskTools]]) {
             process.arguments? += ["--settings", String(decoding: settings, as: UTF8.self)]
@@ -238,8 +254,9 @@ final class LiveSession {
 
         process.terminationHandler = { [weak self] finished in
             let status = finished.terminationStatus
+            let id = ObjectIdentifier(finished)
             Task { @MainActor in
-                self?.didTerminate(status: status)
+                self?.didTerminate(processID: id, status: status)
             }
         }
 
@@ -289,8 +306,9 @@ final class LiveSession {
     @ObservationIgnored private var outputs: [FileHandle] = []
     @ObservationIgnored private var lastErrorLine: String?
 
-    private func didTerminate(status: Int32) {
-        guard process != nil else {
+    private func didTerminate(processID: ObjectIdentifier, status: Int32) {
+        // A process stopped to relaunch with another model ends after its successor started: not this one's end.
+        guard let current = process, ObjectIdentifier(current) == processID else {
             return
         }
         process = nil
