@@ -57,7 +57,6 @@ private struct SessionContent: View {
     @State private var previewPath: String?
     @State private var previewVersion: Int?
     @State private var dismissedNextStep: Int?
-    @State private var dismissedReview: Int?
     /// The message just sent, shown at once until it appears in the session file.
     @State private var pendingMessage: (text: String, images: [Data], afterUserCount: Int)?
 
@@ -218,18 +217,13 @@ private struct SessionContent: View {
                         ChatItemView(item: ChatItem(id: -1, kind: .user(text: pendingMessage.text, images: pendingMessage.images)), accent: style.color, onShowFile: showFile)
                             .opacity(0.7)
                     }
-                    if live?.isBusy != true, pendingMessage == nil, let changes = TurnChanges.last(in: transcript.items), changes.id != dismissedReview {
+                    if live?.isBusy != true, pendingMessage == nil, let changes = TurnChanges.last(in: transcript.items) {
                         TurnReviewCard(
                             changes: changes,
                             projectPath: session.projectPath,
                             sessionID: session.id,
                             accent: style.color,
-                            onShowFile: showFile,
-                            onCommit: { files in
-                                let names = files.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
-                                reply("Commite les changements de ce tour (\(names)) avec un message qui suit les habitudes du dépôt. Ne pousse pas.")
-                            },
-                            onDismiss: { withAnimation(.snappy) { dismissedReview = changes.id } }
+                            onShowFile: showFile
                         )
                     }
                     if live?.isBusy != true, pendingMessage == nil, let (id, step) = pendingNextStep(in: transcript.items), id != dismissedNextStep {

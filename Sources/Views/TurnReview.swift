@@ -225,8 +225,6 @@ struct TurnReviewCard: View {
     let sessionID: String
     let accent: Color
     let onShowFile: (String) -> Void
-    let onCommit: ([String]) -> Void
-    let onDismiss: () -> Void
 
     @State private var git: GitState?
 
@@ -267,96 +265,47 @@ struct TurnReviewCard: View {
         }
     }
 
+    /// One quiet line under Claude's reply: which files the turn changed, to look at them or put them back.
     private var card: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(files.count == 1 ? "Ce tour a modifié 1 fichier" : "Ce tour a modifié \(files.count) fichiers")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Theme.secondaryText)
+        HStack(spacing: 6) {
+            Image(systemName: "doc.text")
+            ForEach(Array(files.prefix(3).enumerated()), id: \.element) { index, path in
+                Button(URL(fileURLWithPath: path).lastPathComponent) {
+                    onShowFile(path)
                 }
-                .buttonStyle(.plain)
-                .help("Masquer le bilan")
-            }
-            FlowLayout(spacing: 6) {
-                ForEach(files, id: \.self) { path in
-                    Button {
-                        onShowFile(path)
-                    } label: {
-                        HStack(spacing: 5) {
-                            if git?.isUncommitted(path) == true {
-                                Circle().fill(accent).frame(width: 6, height: 6)
-                            }
-                            Text(URL(fileURLWithPath: path).lastPathComponent)
-                        }
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Theme.raised, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                    .help(path)
+                .help(path)
+                if index < min(files.count, 3) - 1 {
+                    Text(",")
                 }
             }
-            Text(statusLine)
-                .font(.callout)
-                .foregroundStyle(Theme.secondaryText)
-            if let undoNote {
-                Text(undoNote)
-                    .font(.callout)
-                    .foregroundStyle(.orange)
+            if files.count > 3 {
+                Text("et \(files.count - 3) autres")
             }
-            HStack(spacing: 8) {
-                if git?.isRepository == true {
-                    Button("Voir les changements") {
-                        Task { diff = await Git.diff(files: files, in: projectPath) }
-                    }
-                    if !pendingFiles.isEmpty {
-                        Button("Commiter") {
-                            onCommit(pendingFiles)
-                        }
-                        .help("Demande à Claude de commiter ces fichiers avec un message qui suit les habitudes du dépôt")
-                    }
-                } else if let first = files.first {
-                    Button("Voir les fichiers") {
-                        onShowFile(first)
-                    }
+            Text(files.count == 1 ? "modifié" : "modifiés")
+            if git?.isRepository == true {
+                Text("·")
+                Button("Voir") {
+                    Task { diff = await Git.diff(files: files, in: projectPath) }
                 }
-                Button("Annuler ce tour…", role: .destructive) {
+            }
+            if !undoPlan.isEmpty {
+                Text("·")
+                Button("Annuler") {
                     confirmsUndo = true
                 }
-                .disabled(undoPlan.isEmpty)
-                .help(undoPlan.isEmpty ? "Claude Code n'a pas gardé l'état d'avant de ces fichiers" : "Remettre les fichiers comme avant ce tour")
+                .help("Remettre les fichiers comme avant ce tour")
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
+            if let undoNote {
+                Text("· \(undoNote)")
+                    .foregroundStyle(.orange)
+            }
         }
-        .padding(16)
-        .background(Theme.card.mix(with: .white, by: 0.03), in: .rect(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08)))
-    }
-
-    private var statusLine: String {
-        guard let git else {
-            return " "
-        }
-        guard git.isRepository else {
-            return "Pas de dépôt git ici : rien à commiter."
-        }
-        switch pendingFiles.count {
-        case 0: return "Tout est commité."
-        case files.count: return files.count == 1 ? "Pas encore commité." : "Rien n'est encore commité."
-        case 1: return "1 fichier n'est pas encore commité."
-        default: return "\(pendingFiles.count) fichiers ne sont pas encore commités."
-        }
-    }
-
-    /// The turn's files that still differ from the last commit.
-    private var pendingFiles: [String] {
-        files.filter { git?.isUncommitted($0) == true }
+        .buttonStyle(.link)
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.secondaryText)
+        .tint(Theme.secondaryText)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var undoPlan: TurnUndo.Plan {
