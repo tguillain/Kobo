@@ -75,7 +75,7 @@ struct WorkflowRunBar: View {
                 Spacer(minLength: 12)
                 if let sessionID = run.sessionID {
                     Button("Session", systemImage: "bubble.left.and.text.bubble.right") {
-                        openWindow(value: sessionID)
+                        openWindow.session(sessionID)
                     }
                     .labelStyle(.iconOnly)
                     .help("Ouvrir la conversation de Claude pour ce workflow")
@@ -249,7 +249,7 @@ struct WorkflowHistoryRow: View {
                 Spacer(minLength: 8)
                 if let sessionID = record.sessionID {
                     Button {
-                        openWindow(value: sessionID)
+                        openWindow.session(sessionID)
                     } label: {
                         Image(systemName: "bubble.left.and.text.bubble.right")
                     }

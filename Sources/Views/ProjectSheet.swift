@@ -264,7 +264,7 @@ private struct JournalTab: View {
                         .padding(.top, 8)
                     ForEach(day.entries) { entry in
                         Button {
-                            openWindow(value: entry.session.id)
+                            openWindow.session(entry.session.id)
                         } label: {
                             JournalEntryCard(entry: entry, accent: accent)
                         }
@@ -569,7 +569,7 @@ private struct SessionsTab: View {
                     }
                     ForEach(sessions) { session in
                         Button {
-                            openWindow(value: session.id)
+                            openWindow.session(session.id)
                         } label: {
                             row(session)
                         }
@@ -583,7 +583,7 @@ private struct SessionsTab: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Button {
-                    openWindow(value: store.newSession(in: repositoryPath))
+                    openWindow.session(store.newSession(in: repositoryPath))
                 } label: {
                     Label("Nouvelle session dans \(projectName)", systemImage: "plus")
                         .font(.system(size: 14, weight: .semibold))
@@ -625,7 +625,7 @@ private struct SessionsTab: View {
                     ForEach(archived) { session in
                         HStack(spacing: 10) {
                             Button {
-                                openWindow(value: session.id)
+                                openWindow.session(session.id)
                             } label: {
                                 row(session)
                             }

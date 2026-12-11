@@ -13,7 +13,7 @@ private struct SessionMenu: ViewModifier {
         content
             .contextMenu {
                 Button("Ouvrir") {
-                    openWindow(value: session.id)
+                    openWindow.session(session.id)
                 }
                 Button("Renommer…") {
                     newTitle = session.title

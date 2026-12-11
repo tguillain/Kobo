@@ -126,7 +126,7 @@ private struct SessionLinkHandler: ViewModifier {
             guard !sessionID.isEmpty, sessionID != "/" else {
                 return
             }
-            openWindow(value: sessionID)
+            openWindow.session(sessionID)
         }
     }
 }

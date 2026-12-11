@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ToileView: View {
     @Environment(SessionStore.self) private var store
+    @State private var presentation = ToilePresentation.shared
     @Environment(\.openWindow) private var openWindow
     @State private var openedProject: String?
     @State private var openedTab: ProjectSheetTab = .journal
@@ -106,6 +107,19 @@ struct ToileView: View {
                         toast = nil
                     }
                 }
+            }
+        }
+        .overlay {
+            if let sessionID = presentation.panelSessionID {
+                SessionPanel(sessionID: sessionID, onClose: presentation.closePanel)
+            }
+        }
+        .background(ToileWindowObserver())
+        .onChange(of: presentation.isFullScreen) { _, isFullScreen in
+            // Leaving full screen with a session over the canvas: it goes on in its own window.
+            if !isFullScreen, let sessionID = presentation.panelSessionID {
+                presentation.panelSessionID = nil
+                openWindow(value: sessionID)
             }
         }
         .ignoresSafeArea()
@@ -392,7 +406,7 @@ extension ToileView {
         guard panel.runModal() == .OK, let url = panel.url else {
             return
         }
-        openWindow(value: store.newSession(in: url.path))
+        openWindow.session(store.newSession(in: url.path))
     }
 }
 
@@ -743,7 +757,7 @@ private struct ProjectColumn: View {
                 _ = store.ideas.add(in: project.path)
             }
             Button("Nouvelle session dans \(project.name)") {
-                openWindow(value: store.newSession(in: project.path))
+                openWindow.session(store.newSession(in: project.path))
             }
             if !sleeping.isEmpty {
                 Divider()
@@ -870,7 +884,7 @@ private struct ProjectColumn: View {
             .help("Clic : ouvrir la fiche · glisser : déplacer le projet")
             Spacer(minLength: 0)
             Button {
-                openWindow(value: store.newSession(in: project.path))
+                openWindow.session(store.newSession(in: project.path))
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .bold))
@@ -932,7 +946,7 @@ private struct SessionCard: View {
         let radius: CGFloat = isCompact ? 18 : 20
 
         Button {
-            openWindow(value: session.id)
+            openWindow.session(session.id)
         } label: {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: isAwake ? .top : .center, spacing: isAwake ? 14 : 12) {
