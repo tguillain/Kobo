@@ -137,7 +137,7 @@ enum TranscriptEntry {
                    query.contains("propose_next_step") || query.contains("wrap_up") {
                     continue
                 }
-                let writesFile = ["Write", "Edit", "MultiEdit"].contains(name)
+                let writesFile = ["Write", "Edit", "MultiEdit", GPTDesigner.fullToolName].contains(name)
                 tools.append(ToolUse(
                     name: displayName(forTool: name),
                     detail: toolDetail(input),
@@ -200,6 +200,9 @@ enum TranscriptEntry {
     }
 
     private static func displayName(forTool name: String) -> String {
+        if name == GPTDesigner.fullToolName {
+            return GPTDesigner.displayName
+        }
         if name.hasPrefix("mcp__") {
             return name.split(separator: "__").last.map(String.init) ?? name
         }

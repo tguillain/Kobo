@@ -240,12 +240,17 @@ final class LiveSession {
         }
         // Kōbō's « prochaine étape » box: the tool, allowed without asking, and when to use it.
         var systemPrompt = NextStepServer.instructions
+        var allowedTools = [NextStepServer.fullToolName] + extraAllowedTools
+        if GPTDesigner.isAvailable {
+            systemPrompt += "\n\n" + GPTDesigner.instructions
+            allowedTools.append(GPTDesigner.fullToolName)
+        }
         if !resume, let appendedPrompt, !appendedPrompt.isEmpty {
             systemPrompt += "\n\n" + appendedPrompt
         }
         process.arguments? += [
             "--mcp-config", NextStepServer.mcpConfig,
-            "--allowedTools", ([NextStepServer.fullToolName] + extraAllowedTools).joined(separator: ","),
+            "--allowedTools", allowedTools.joined(separator: ","),
             "--append-system-prompt", systemPrompt,
         ]
 

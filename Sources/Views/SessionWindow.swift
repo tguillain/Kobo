@@ -379,7 +379,7 @@ private struct SessionContent: View {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else {
             return
         }
-        reply(text, attachments: attachments)
+        reply(SlashCommand.expandingMockup(text), attachments: attachments)
         draft = ""
         attachments = []
     }
@@ -407,7 +407,7 @@ private struct SessionContent: View {
         guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n"), slashDismissed != draft else {
             return nil
         }
-        let commands = store.slashCommands[session.projectPath] ?? []
+        let commands = (GPTDesigner.isAvailable ? [SlashCommand.mockup] : []) + (store.slashCommands[session.projectPath] ?? [])
         return Array(SlashCommand.matching(String(draft.dropFirst()), in: commands).prefix(60))
     }
 

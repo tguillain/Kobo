@@ -4,6 +4,7 @@ import SwiftUI
 struct KoboApp: App {
     @State private var store = SessionStore()
     @State private var loginItem = LoginItem()
+    @AppStorage("gptMockups") private var gptMockups = true
 
     var body: some Scene {
         Window("Kōbō", id: "toile") {
@@ -47,6 +48,9 @@ struct KoboApp: App {
             }
             CommandGroup(after: .appSettings) {
                 Toggle("Me notifier quand une session m'attend", isOn: $store.notifiesWhenSessionWaits)
+                if GPTDesigner.codexExecutable != nil {
+                    Toggle("Maquettes dessinées par GPT", isOn: $gptMockups)
+                }
                 Toggle("Ouvrir Kōbō à l'ouverture de session", isOn: Binding(
                     get: { loginItem.isEnabled },
                     set: { loginItem.setEnabled($0) }
