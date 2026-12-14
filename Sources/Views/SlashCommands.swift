@@ -9,25 +9,6 @@ struct SlashCommand: Identifiable, Hashable, Sendable {
 
     var id: String { name }
 
-    /// Kōbō's own command: a mockup drawn by GPT, through Claude.
-    static let mockup = SlashCommand(
-        name: "maquette",
-        description: "Faire dessiner une maquette de l'écran par GPT (Kōbō)",
-        argumentHint: "<l'écran à dessiner>"
-    )
-
-    /// What « /maquette … » becomes when sent: a request Claude turns into a brief for GPT.
-    static func expandingMockup(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard GPTDesigner.isAvailable, trimmed == "/maquette" || trimmed.hasPrefix("/maquette ") else {
-            return text
-        }
-        let subject = trimmed.dropFirst("/maquette".count).trimmingCharacters(in: .whitespacesAndNewlines)
-        return subject.isEmpty
-            ? "Fais dessiner par GPT une maquette de l'écran sur lequel on travaille."
-            : "Fais dessiner par GPT une maquette : \(subject)"
-    }
-
     /// Commands that only make sense in Claude Code's own terminal, or that Kōbō does another way.
     private static let terminalOnly: Set<String> = [
         "clear", "color", "config", "output-style", "heapdump", "mcp", "model", "effort", "fast", "focus",

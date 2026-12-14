@@ -108,7 +108,7 @@ struct SessionOutputs: Sendable, Hashable {
 
 /// Follows a session file and collects what the session produced: files it wrote (with their kept versions) and artifacts it published.
 actor SessionFilesReader {
-    private static let editingTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit", GPTDesigner.fullToolName]
+    private static let editingTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
     private static let needles: [Data] = [
         Data(#""tool_use""#.utf8),
         Data(#""tool_result""#.utf8),

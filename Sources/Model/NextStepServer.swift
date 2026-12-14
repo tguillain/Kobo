@@ -55,13 +55,8 @@ enum NextStepServer {
                     "serverInfo": ["name": "kobo", "version": "1.0"],
                 ])
             case "tools/list":
-                reply(id, result: ["tools": [tool, checkTool, validationTool, GPTDesigner.tool]])
+                reply(id, result: ["tools": [tool, checkTool, validationTool]])
             case "tools/call":
-                if params["name"] as? String == GPTDesigner.toolName {
-                    let outcome = GPTDesigner.run(params["arguments"] as? [String: Any] ?? [:])
-                    reply(id, result: ["content": [["type": "text", "text": outcome.text]], "isError": outcome.isError])
-                    continue
-                }
                 let text: String
                 switch params["name"] as? String {
                 case toolName: text = "La boîte est affichée à l'utilisateur dans Kōbō."
