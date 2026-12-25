@@ -10,6 +10,10 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
 packages:
+  GitWorktrees:
+    path: Packages/GitWorktrees
+  Permissions:
+    path: Packages/Permissions
   SelfUpdate:
     path: Packages/SelfUpdate
 targets:
@@ -19,6 +23,8 @@ targets:
     sources:
       - Sources
     dependencies:
+      - package: GitWorktrees
+      - package: Permissions
       - package: SelfUpdate
     info:
       path: Sources/Info.plist

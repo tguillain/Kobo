@@ -35,6 +35,7 @@ final class SessionStore {
     private(set) var live: [String: LiveSession] = [:]
     let ideas = IdeaBoard()
     let layout = ToileLayout()
+    let looks = ProjectLooks()
     let ai = LocalAI()
     @ObservationIgnored private(set) lazy var triggers = WorkflowTriggers(store: self)
 
@@ -291,6 +292,12 @@ final class SessionStore {
         return session
     }
 
+    /// Sends what the user answers to a session, from its window or from its card on the canvas.
+    func reply(_ text: String, images: [MessageImage] = [], to session: SessionSummary) {
+        liveSession(for: session.id, projectPath: session.projectPath)
+            .send(text, images: images, resume: self.session(id: session.id) != nil)
+    }
+
     // MARK: Notifications
 
     private static let notifyKey = "notifyWhenSessionWaits"
@@ -328,16 +335,11 @@ final class SessionStore {
                 .joined(separator: " · ")
             switch attention {
             case .permission(let request):
-                let detail = request.summary.map { " : \($0)" } ?? ""
-                WorkflowNotifier.shared.notifySession(
-                    id: id, title: title,
-                    body: "Claude demande à utiliser \(request.toolName)\(detail)",
-                    permissionID: request.id
-                )
+                WorkflowNotifier.shared.notifyPermission(request, sessionID: id, title: title)
             case .turnEnded(let text, let isError):
                 let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let body = isError ? "S'est arrêtée : \(reply)" : (reply.isEmpty ? "Claude a fini, à toi." : String(reply.prefix(240)))
-                WorkflowNotifier.shared.notifySession(id: id, title: title, body: body, permissionID: nil)
+                WorkflowNotifier.shared.notifySession(id: id, title: title, body: body)
             case .answered:
                 break
             }

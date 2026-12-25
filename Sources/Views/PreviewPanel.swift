@@ -35,13 +35,22 @@ enum PreviewTab: Hashable {
     case preview
     case files
     case artifacts
+
+    var title: String {
+        switch self {
+        case .board: "Tableau"
+        case .preview: "Aperçu"
+        case .files: "Fichiers"
+        case .artifacts: "Artefacts"
+        }
+    }
 }
 
+/// Beside the conversation: the screens Claude made on a board, one of them with its versions, and every file it wrote.
 struct PreviewPanel: View {
     @Environment(SessionStore.self) private var store
     let session: SessionSummary
     let outputs: SessionOutputs
-    let accent: Color
     @Binding var tab: PreviewTab
     @Binding var selectedPath: String?
     @Binding var selectedVersion: Int?
@@ -50,33 +59,32 @@ struct PreviewPanel: View {
         outputs.files.first { $0.path == selectedPath } ?? outputs.visualFiles.first ?? outputs.files.first
     }
 
+    private var tabs: [PreviewTab] {
+        [
+            outputs.visualFiles.isEmpty ? nil : .board,
+            .preview,
+            .files,
+            outputs.artifacts.isEmpty ? nil : .artifacts,
+        ].compactMap { $0 }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Contenu", selection: $tab) {
-                if !outputs.visualFiles.isEmpty {
-                    Text("Tableau").tag(PreviewTab.board)
-                }
-                Text("Aperçu").tag(PreviewTab.preview)
-                Text("Fichiers · \(outputs.files.count)").tag(PreviewTab.files)
-                if !outputs.artifacts.isEmpty {
-                    Text("Artefacts · \(outputs.artifacts.count)").tag(PreviewTab.artifacts)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            SegmentedTabs(values: tabs, title: \.title, selection: $tab, height: 32, isGlass: false)
+                .frame(maxWidth: CGFloat(tabs.count) * 120)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .accessibilityLabel("Contenu de l'aperçu")
 
             switch tab {
             case .board:
-                BoardView(session: session, outputs: outputs, accent: accent) { file in
-                    selectedPath = file.path
-                    selectedVersion = nil
-                    tab = .preview
+                BoardView(session: session, outputs: outputs) { file in
+                    show(file)
                 }
+                .padding(.top, 8)
             case .preview:
                 if let file = selectedFile {
-                    FilePreview(session: session, file: file, accent: accent, selectedVersion: $selectedVersion)
+                    FilePreview(session: session, file: file, selectedVersion: $selectedVersion)
                 } else {
                     ContentUnavailableView("Rien à montrer pour l'instant", systemImage: "eye", description: Text("Les fichiers que Claude écrit s'afficheront ici."))
                 }
@@ -86,71 +94,85 @@ struct PreviewPanel: View {
                 artifactList
             }
         }
-        .background(Color(hex: 0x161618))
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.canvas)
     }
 
+    private func show(_ file: SessionFile) {
+        selectedPath = file.path
+        selectedVersion = nil
+        tab = .preview
+    }
+
+    @ViewBuilder
     private var fileList: some View {
-        List(outputs.files) { file in
-            Button {
-                selectedPath = file.path
-                selectedVersion = nil
-                tab = .preview
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: symbol(for: file))
-                        .frame(width: 18)
-                        .foregroundStyle(Theme.secondaryText)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(file.name)
-                            .fontWeight(.medium)
-                        Text(file.displayPath(relativeTo: session.projectPath))
-                            .font(.caption)
+        if outputs.files.isEmpty {
+            ContentUnavailableView("Aucun fichier modifié", systemImage: "doc")
+        } else {
+            list(outputs.files) { file in
+                Button {
+                    show(file)
+                } label: {
+                    row(symbol: symbol(for: file), title: file.name, detail: file.displayPath(relativeTo: session.projectPath)) {
+                        Text(file.exists ? (file.versions.count > 1 ? "\(file.versions.count) versions" : "") : file.versions.isEmpty ? "supprimé" : "copie gardée")
+                            .typography(12, 16)
                             .foregroundStyle(Theme.secondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                     }
-                    Spacer()
-                    Text(file.exists ? (file.versions.count > 1 ? "\(file.versions.count) versions" : "") : file.versions.isEmpty ? "supprimé" : "copie gardée")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
                 }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, 3)
-        }
-        .scrollContentBackground(.hidden)
-        .overlay {
-            if outputs.files.isEmpty {
-                ContentUnavailableView("Aucun fichier modifié", systemImage: "doc")
             }
         }
     }
 
     private var artifactList: some View {
-        List(outputs.artifacts) { artifact in
+        list(outputs.artifacts) { artifact in
             Link(destination: artifact.url) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles.rectangle.stack")
-                        .frame(width: 18)
-                        .foregroundStyle(Theme.secondaryText)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(artifact.title)
-                            .fontWeight(.medium)
-                        Text("claude.ai · s'ouvre dans le navigateur")
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    Spacer()
+                row(symbol: "sparkles.rectangle.stack", title: artifact.title, detail: "claude.ai, s'ouvre dans le navigateur") {
                     Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.secondaryText)
                 }
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .padding(.vertical, 3)
         }
-        .scrollContentBackground(.hidden)
+    }
+
+    private func list<Item: Identifiable, Row: View>(_ items: [Item], @ViewBuilder row: @escaping (Item) -> Row) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(items) { item in
+                    row(item)
+                        .buttonStyle(.plain)
+                        .overlay(alignment: .top) {
+                            if item.id != items.first?.id {
+                                Hairline().padding(.leading, 36)
+                            }
+                        }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func row(symbol: String, title: String, detail: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .frame(width: 20)
+                .foregroundStyle(Theme.secondaryText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .typography(13, 18, .semibold)
+                Text(detail)
+                    .typography(12, 16)
+                    .foregroundStyle(Theme.secondaryText)
+                    .truncationMode(.middle)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.vertical, 10)
+        .contentShape(.rect)
     }
 
     private func symbol(for file: SessionFile) -> String {
@@ -167,7 +189,6 @@ private struct FilePreview: View {
     @Environment(SessionStore.self) private var store
     let session: SessionSummary
     let file: SessionFile
-    let accent: Color
     @Binding var selectedVersion: Int?
 
     private var version: FileVersion? {
@@ -176,38 +197,27 @@ private struct FilePreview: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.displayPath(relativeTo: session.projectPath))
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
+                        .typography(13, 18, .semibold)
                         .truncationMode(.middle)
                     if let date = version?.date {
                         Text(updatedLabel(date))
-                            .font(.caption)
+                            .typography(12, 16)
                             .foregroundStyle(Theme.secondaryText)
                     }
                 }
-                Spacer()
-                if file.versions.count > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(file.versions.reversed()) { item in
-                            Button("v\(item.number)") {
-                                selectedVersion = item.isCurrent ? nil : item.number
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(item.number == version?.number ? accent.opacity(0.85) : Theme.raised, in: .capsule)
-                            .foregroundStyle(item.number == version?.number ? .white : Theme.secondaryText)
-                            .help(item.isCurrent ? "Version actuelle" : "Version \(item.number)")
-                        }
-                    }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                if file.versions.count > 1, let version {
+                    versionMenu(version)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            .padding(.leading, 20)
+            .padding(.trailing, 16)
+            .frame(height: 36)
+            .padding(.top, 18)
 
             Group {
                 if let version {
@@ -218,41 +228,75 @@ private struct FilePreview: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.white.opacity(file.kind == .web ? 1 : 0))
-            .clipShape(.rect(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 12)
-
-            HStack(spacing: 8) {
-                Button {
-                    openLarge()
-                } label: {
-                    Label("Ouvrir en grand", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([file.url])
-                } label: {
-                    Label("Finder", systemImage: "folder")
-                }
-                .disabled(!file.exists)
-                Spacer()
-                if file.kind.isVisual {
-                    let isPinned = store.pinnedPreview(for: session.id) == file.path
-                    Button {
-                        store.pinPreview(isPinned ? nil : file.path, for: session.id)
-                    } label: {
-                        Label(isPinned ? "Sur la toile" : "Poser sur la toile", systemImage: isPinned ? "pin.fill" : "pin")
-                    }
-                    .help(isPinned ? "Retirer la maquette de la carte sur la toile" : "Afficher cette maquette sur la carte de la session")
-                }
-            }
-            .buttonStyle(.borderless)
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, 18)
+
+            // Icons alone once the panel is too narrow for the words.
+            ViewThatFits(in: .horizontal) {
+                actions
+                actions
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.kobo(.secondary))
+            .padding(16)
         }
     }
 
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button(action: openLarge) {
+                Label("Ouvrir en grand", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .disabled(version == nil)
+            .help("Ouvrir en grand")
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([file.url])
+            } label: {
+                Label("Finder", systemImage: "folder")
+            }
+            .disabled(!file.exists)
+            .help("Afficher dans le Finder")
+            Spacer(minLength: 0)
+            if file.kind.isVisual {
+                let isPinned = store.pinnedPreview(for: session.id) == file.path
+                Button {
+                    store.pinPreview(isPinned ? nil : file.path, for: session.id)
+                } label: {
+                    Label(isPinned ? "Retirer de la toile" : "Poser sur la toile", systemImage: isPinned ? "pin.slash" : "pin")
+                }
+                .help(isPinned ? "Retirer la maquette de la carte sur la toile" : "Afficher cette maquette sur la carte de la session")
+            }
+        }
+    }
+
+    private func versionMenu(_ shown: FileVersion) -> some View {
+        Menu {
+            ForEach(file.versions.reversed()) { item in
+                Toggle(isOn: Binding(
+                    get: { item.number == shown.number },
+                    set: { _ in selectedVersion = item.isCurrent ? nil : item.number }
+                )) {
+                    Text(item.isCurrent ? "Version \(item.number), actuelle" : "Version \(item.number)")
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text("Version \(shown.number)")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.kobo(.secondary, height: Theme.smallButtonHeight))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Voir une autre version")
+    }
+
     private func updatedLabel(_ date: Date) -> String {
-        let when = date.formatted(.relative(presentation: .named).locale(Locale(identifier: "fr_FR")))
-        return version?.isCurrent == true ? "mis à jour \(when)" : "version \(version?.number ?? 0) · \(when)"
+        let when = date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated).locale(Locale(identifier: "fr_FR")))
+        return version?.isCurrent == true ? "mis à jour \(when)" : "écrite \(when)"
     }
 
     /// Opens the shown version in its default app; an older version is copied first so it keeps its file type.
@@ -300,7 +344,7 @@ struct PreviewContent: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
             }
-            .background(Theme.card)
+            .background(Theme.code)
         }
     }
 

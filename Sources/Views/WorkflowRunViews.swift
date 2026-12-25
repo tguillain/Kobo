@@ -15,214 +15,206 @@ struct WorkflowLaunchForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Lancer « \(workflow.name) »")
-                .font(.system(size: 15, weight: .semibold))
+                .typography(15, 20, .bold)
             Text(hint)
-                .font(.callout)
+                .typography(13, 18)
                 .foregroundStyle(Theme.secondaryText)
-            TextField("Ta demande", text: $request, axis: .vertical)
+            TextField("Ta demande", text: $request, prompt: Text("Ta demande").foregroundStyle(Theme.secondaryText), axis: .vertical)
                 .textFieldStyle(.plain)
+                .font(.system(size: 13))
                 .lineLimit(3...8)
-                .padding(10)
-                .background(Theme.raised, in: .rect(cornerRadius: 10))
+                .padding(12)
+                .background(Theme.code, in: .rect(cornerRadius: 12, style: .continuous))
                 .focused($isFocused)
             Text("Kōbō travaille dans une copie de travail : ton dossier ne change qu'à la fusion.")
-                .font(.system(size: 11))
+                .typography(12, 16)
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
+            HStack(spacing: 8) {
                 Button("Annuler", action: onCancel)
+                    .buttonStyle(.kobo(.secondary, fillsWidth: true))
                     .keyboardShortcut(.cancelAction)
                 Button("Lancer") {
                     onLaunch(request.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
+                .buttonStyle(.kobo(.primary, fillsWidth: true))
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(Color(hex: 0x6E6BE8))
                 .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .buttonBorderShape(.capsule)
+            .padding(.top, 4)
         }
-        .font(.system(size: 13))
-        .padding(16)
+        .padding(20)
         .frame(width: 360)
         .onAppear { isFocused = true }
     }
 }
 
-/// The run of a workflow as it goes, over the graph: where it is, the validation it waits for, and how it ended.
-struct WorkflowRunBar: View {
+extension WorkflowRun {
+    /// « 4 min 12 s ».
+    func duration(at date: Date) -> String {
+        let seconds = max(0, Int((endedAt ?? date).timeIntervalSince(startedAt)))
+        return seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min \(seconds % 60) s"
+    }
+
+    /// How it ended, nil while it runs.
+    var ending: String? {
+        switch status {
+        case .running: nil
+        case .finished: "Terminé"
+        case .failed: "Échec"
+        case .stopped: "Arrêté"
+        }
+    }
+}
+
+/// At the top of the graph: the request being worked on and for how long, or the button that starts a run.
+struct WorkflowRunPill: View {
+    @Environment(SessionStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    let document: WorkflowDocument
+    let workflow: Workflow
+    let run: WorkflowRun?
+    let onLaunched: () -> Void
+
+    @State private var isLaunching = false
+
+    var body: some View {
+        Group {
+            if let run {
+                HStack(spacing: 8) {
+                    Text(run.request)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help(run.request)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text([run.ending, run.duration(at: context.date)].compactMap { $0 }.joined(separator: ", "))
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.secondaryText)
+                            .fixedSize()
+                    }
+                    HStack(spacing: 0) {
+                        if let sessionID = run.sessionID {
+                            IconButton(title: "Ouvrir la conversation", symbol: "bubble.left", size: 32, iconSize: 14, help: "Ouvrir la conversation de Claude pour ce workflow") {
+                                openWindow.session(sessionID)
+                            }
+                        }
+                        if run.isActive {
+                            IconButton(title: "Arrêter le workflow", symbol: "stop", size: 32, iconSize: 13, action: run.stop)
+                        } else {
+                            if workflow.hasSteps {
+                                IconButton(title: "Relancer", symbol: "play", size: 32, iconSize: 13, help: "Faire tourner le workflow sur une autre demande") {
+                                    isLaunching = true
+                                }
+                            }
+                            IconButton(title: "Retirer ce suivi", symbol: "xmark", size: 32, iconSize: 12) {
+                                store.dismissRun(run)
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 4)
+                .frame(minWidth: 160, idealWidth: 380, maxWidth: 380)
+                .frame(height: Theme.buttonHeight)
+                .glassBar(in: .capsule)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Exécution du workflow")
+            } else if workflow.hasSteps {
+                Button {
+                    isLaunching = true
+                } label: {
+                    Label("Lancer", systemImage: "play")
+                        .padding(.horizontal, 16)
+                }
+                .buttonStyle(GlassCapsuleStyle())
+                .help("Faire tourner le workflow sur une demande")
+            }
+        }
+        .popover(isPresented: $isLaunching, arrowEdge: .bottom) {
+            WorkflowLaunchForm(workflow: workflow) { request in
+                isLaunching = false
+                store.startRun(of: workflow, request: request, in: document.repositoryPath)
+                onLaunched()
+            } onCancel: {
+                isLaunching = false
+            }
+        }
+    }
+}
+
+/// The current run in the project page: where it is, the validation it waits for, and how it ended.
+struct WorkflowRunRow: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let run: WorkflowRun
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                icon
-                    .frame(width: 22, height: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(subtitle(at: context.date))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.secondaryText)
-                            .lineLimit(1)
-                    }
+        let validation = run.pendingValidation
+        let state: SessionState = validation != nil ? .waiting : run.isActive ? .working : .sleeping
+
+        SheetRow {
+            CompanionView(state: state, color: store.looks.color(of: run.repositoryPath).color, size: 40)
+        } content: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(run.request)
+                    .typography(14, 20, .semibold)
+                    .lineLimit(2)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("\(status), \(run.duration(at: context.date))")
+                        .typography(12, 16)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.secondaryText)
                 }
-                Spacer(minLength: 12)
+                if case .failed(let reason) = run.status {
+                    Text(reason)
+                        .typography(13, 19)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(6)
+                        .textSelection(.enabled)
+                }
+                if let validation, let live = run.live {
+                    ValidationText(text: validation.validationSummary)
+                        .padding(.top, 6)
+                    PausedAnswers(for: validation.id) {
+                        HStack(spacing: 8) {
+                            Button("Refuser") { live.deny(validation) }
+                                .buttonStyle(.kobo(.secondary, height: Theme.smallButtonHeight))
+                            Button("Valider") { live.allow(validation) }
+                                .buttonStyle(.kobo(.primary, height: Theme.smallButtonHeight))
+                        }
+                    }
+                    .padding(.top, 10)
+                }
+            }
+        } trailing: {
+            HStack(spacing: 0) {
                 if let sessionID = run.sessionID {
-                    Button("Session", systemImage: "bubble.left.and.text.bubble.right") {
+                    IconButton(title: "Ouvrir la conversation", symbol: "bubble.left", size: 32, iconSize: 14, help: "Ouvrir la conversation de Claude pour ce workflow") {
                         openWindow.session(sessionID)
                     }
-                    .labelStyle(.iconOnly)
-                    .help("Ouvrir la conversation de Claude pour ce workflow")
                 }
                 if run.isActive {
-                    Button("Arrêter", systemImage: "stop.fill") {
-                        run.stop()
-                    }
+                    IconButton(title: "Arrêter le workflow", symbol: "stop", size: 32, iconSize: 13, action: run.stop)
                 } else {
-                    Button("Fermer", systemImage: "xmark") {
+                    IconButton(title: "Retirer ce suivi", symbol: "xmark", size: 32, iconSize: 12) {
                         store.dismissRun(run)
                     }
-                    .labelStyle(.iconOnly)
-                    .help("Retirer ce suivi")
-                }
-            }
-            if let validation = run.pendingValidation, let live = run.live {
-                if !validation.validationSummary.isEmpty {
-                    ScrollView {
-                        Text(validation.validationSummary)
-                            .font(.system(size: 12))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 110)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(10)
-                    .background(Color.black.opacity(0.25), in: .rect(cornerRadius: 10, style: .continuous))
-                }
-                HStack {
-                    Spacer()
-                    Button("Refuser") {
-                        live.deny(validation)
-                    }
-                    Button("Valider") {
-                        live.allow(validation)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: 0xD4577F))
                 }
             }
         }
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        .padding(14)
-        .frame(width: 460)
-        .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(accent.opacity(0.5), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
     }
 
-    private var accent: Color {
+    private var status: String {
+        let step = run.currentBlock.map { "« \($0.title) »" }
         if run.pendingValidation != nil {
-            return Color(hex: 0xFF8FB1)
+            return "T'attend" + (step.map { " à l'étape \($0)" } ?? "")
         }
-        switch run.status {
-        case .running: return Color(hex: 0xC9C8FF)
-        case .finished: return Color(hex: 0x7FD18B)
-        case .failed: return Color(hex: 0xFF8A80)
-        case .stopped: return Color(hex: 0x8E8E93)
+        if let ending = run.ending {
+            return ending
         }
-    }
-
-    @ViewBuilder private var icon: some View {
-        if run.pendingValidation != nil {
-            Image(systemName: "person.fill").foregroundStyle(accent)
-        } else {
-            switch run.status {
-            case .running: ProgressView().controlSize(.small)
-            case .finished: Image(systemName: "checkmark.circle.fill").foregroundStyle(accent)
-            case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(accent)
-            case .stopped: Image(systemName: "stop.circle.fill").foregroundStyle(accent)
-            }
-        }
-    }
-
-    private var title: String {
-        if run.pendingValidation != nil, let block = run.currentBlock {
-            return "Attend ta validation · « \(block.title) »"
-        }
-        switch run.status {
-        case .running:
-            if let block = run.currentBlock {
-                return "En cours · « \(block.title) »"
-            }
-            return "Préparation de la copie de travail…"
-        case .finished: return "Terminé"
-        case .failed(let reason): return reason
-        case .stopped: return "Arrêté"
-        }
-    }
-
-    private func subtitle(at date: Date) -> String {
-        let seconds = Int((run.endedAt ?? date).timeIntervalSince(run.startedAt))
-        let duration = seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min \(seconds % 60) s"
-        return "\(duration) · \(run.request)"
-    }
-}
-
-/// The small mark a block wears during a run: working, waiting for the user, done or failed.
-struct WorkflowRunBadge: View {
-    let state: WorkflowRun.StepState
-    @State private var pulse = false
-
-    var body: some View {
-        Group {
-            switch state {
-            case .running:
-                ProgressView()
-                    .controlSize(.mini)
-                    .frame(width: 20, height: 20)
-                    .background(Theme.floating, in: .circle)
-            case .needsYou:
-                symbol("person.fill", color: Color(hex: 0xFF8FB1))
-                    .scaleEffect(pulse ? 1.15 : 1)
-                    .onAppear {
-                        withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = true }
-                    }
-            case .done:
-                symbol("checkmark", color: Color(hex: 0x7FD18B))
-            case .failed:
-                symbol("xmark", color: Color(hex: 0xFF8A80))
-            case .skipped:
-                EmptyView()
-            }
-        }
-        .offset(x: 7, y: -7)
-    }
-
-    private func symbol(_ name: String, color: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 10, weight: .heavy))
-            .foregroundStyle(.black.opacity(0.7))
-            .frame(width: 20, height: 20)
-            .background(color, in: .circle)
-    }
-
-    static func border(for state: WorkflowRun.StepState?) -> Color? {
-        switch state {
-        case .running?: Color(hex: 0xC9C8FF)
-        case .needsYou?: Color(hex: 0xFF8FB1)
-        case .failed?: Color(hex: 0xFF8A80)
-        default: nil
-        }
+        return step.map { "Étape \($0)" } ?? "Préparation de la copie de travail"
     }
 }
 
@@ -233,50 +225,54 @@ struct WorkflowHistoryRow: View {
     @State private var isOpen = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: record.succeeded ? "checkmark.circle.fill" : record.outcome == "Arrêté" ? "stop.circle.fill" : "xmark.circle.fill")
-                    .foregroundStyle(record.succeeded ? Color(hex: 0x7FD18B) : record.outcome == "Arrêté" ? Color(hex: 0x8E8E93) : Color(hex: 0xFF8A80))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(record.request)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                    Text("\(record.workflowName) · \(record.startedAt.formatted(.relative(presentation: .named).locale(Locale(identifier: "fr_FR")))) · \(duration) · \(record.outcome)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if let sessionID = record.sessionID {
-                    Button {
-                        openWindow.session(sessionID)
-                    } label: {
-                        Image(systemName: "bubble.left.and.text.bubble.right")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.secondaryText)
-                    .help("Ouvrir la conversation de Claude")
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Theme.secondaryText)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
-            }
-            .contentShape(.rect)
-            .onTapGesture {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
                 withAnimation(.snappy) { isOpen.toggle() }
+            } label: {
+                SheetRow(alignment: .center) {
+                    Image(systemName: record.succeeded ? "checkmark" : record.outcome == "Arrêté" ? "stop" : "exclamationmark.triangle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(height: 34)
+                } content: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(record.request)
+                            .typography(14, 20, .semibold)
+                        Text("\(record.workflowName), \(record.startedAt.shortFrench), \(duration), \(record.outcome.prefix(1).lowercased() + record.outcome.dropFirst())")
+                            .typography(12, 16)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .lineLimit(1)
+                } trailing: {
+                    HStack(spacing: 4) {
+                        if let sessionID = record.sessionID {
+                            IconButton(title: "Ouvrir la conversation", symbol: "bubble.left", size: 32, iconSize: 14, help: "Ouvrir la conversation de Claude") {
+                                openWindow.session(sessionID)
+                            }
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .frame(width: 16)
+                    }
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Déplié" : "Replié")
             if isOpen {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(record.steps.enumerated()), id: \.offset) { _, step in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            WorkflowKindTile(kind: step.kind, size: 16)
+                        HStack(alignment: .top, spacing: 8) {
+                            WorkflowKindIcon(kind: step.kind, size: 16)
+                                .foregroundStyle(Theme.secondaryText)
+                                .frame(height: 18)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(step.title) · \(step.outcome)")
-                                    .font(.system(size: 12, weight: .medium))
+                                Text("\(step.title), \(step.outcome)")
+                                    .typography(13, 18)
                                 if let output = step.output, !output.isEmpty {
                                     Text(output)
-                                        .font(.system(size: 11))
+                                        .typography(12, 16)
                                         .foregroundStyle(Theme.secondaryText)
                                         .lineLimit(3)
                                         .textSelection(.enabled)
@@ -285,69 +281,14 @@ struct WorkflowHistoryRow: View {
                         }
                     }
                 }
-                .padding(.leading, 28)
+                .padding(.leading, 56)
+                .padding(.bottom, 14)
             }
         }
-        .padding(12)
-        .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
     }
 
     private var duration: String {
         let seconds = Int(record.endedAt.timeIntervalSince(record.startedAt))
         return seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min"
-    }
-}
-
-/// Under a project's name on the canvas: the workflow running, the step waiting for the user, or why it stopped.
-struct WorkflowRunChip: View {
-    @Environment(\.openWindow) private var openWindow
-    let run: WorkflowRun
-
-    var body: some View {
-        Button {
-            openWindow(value: WorkflowReference(repositoryPath: run.repositoryPath))
-        } label: {
-            HStack(spacing: 7) {
-                icon
-                    .frame(width: 14, height: 14)
-                Text(text)
-                    .lineLimit(1)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Theme.card, in: .capsule)
-            .overlay(Capsule().strokeBorder(color.opacity(0.45), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .help("Ouvrir le workflow")
-    }
-
-    private var color: Color {
-        if run.pendingValidation != nil {
-            return Color(hex: 0xFF8FB1)
-        }
-        return run.isActive ? Color(hex: 0xC9C8FF) : Color(hex: 0xFF8A80)
-    }
-
-    @ViewBuilder private var icon: some View {
-        if run.pendingValidation != nil {
-            Image(systemName: "person.fill").foregroundStyle(color)
-        } else if run.isActive {
-            ProgressView().controlSize(.mini)
-        } else {
-            Image(systemName: "xmark.circle.fill").foregroundStyle(color)
-        }
-    }
-
-    private var text: String {
-        let step = run.currentBlock.map { "« \($0.title) »" } ?? ""
-        if run.pendingValidation != nil {
-            return "\(run.workflow.name) · t'attend \(step)"
-        }
-        if run.isActive {
-            return "\(run.workflow.name) · \(step.isEmpty ? "démarre" : step)"
-        }
-        return "\(run.workflow.name) · échec \(step)"
     }
 }

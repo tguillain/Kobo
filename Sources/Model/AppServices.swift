@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import Permissions
 import ServiceManagement
 import UserNotifications
 
@@ -49,36 +50,51 @@ final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendab
     private static let sessionKey = "sessionID"
     private static let permissionKey = "permissionID"
     private static let permissionCategory = "kobo-permission"
+    private static let longPermissionCategory = "kobo-permission-long"
     private static let allowAction = "allow"
+    private static let readAction = "read"
     private static let denyAction = "deny"
 
     func setUp() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        let deny = UNNotificationAction(identifier: Self.denyAction, title: "Refuser", options: .destructive)
         center.setNotificationCategories([
             UNNotificationCategory(
                 identifier: Self.permissionCategory,
-                actions: [
-                    UNNotificationAction(identifier: Self.allowAction, title: "Autoriser"),
-                    UNNotificationAction(identifier: Self.denyAction, title: "Refuser", options: .destructive),
-                ],
+                actions: [UNNotificationAction(identifier: Self.allowAction, title: "Autoriser"), deny],
+                intentIdentifiers: []
+            ),
+            UNNotificationCategory(
+                identifier: Self.longPermissionCategory,
+                actions: [UNNotificationAction(identifier: Self.readAction, title: "Voir la demande", options: .foreground), deny],
                 intentIdentifiers: []
             ),
         ])
     }
 
-    /// A session waits for the user: a permission to give (with Autoriser / Refuser) or the end of Claude's turn.
+    /// Claude asks for a permission. It can be given from the notification only when the notification shows all of it.
+    func notifyPermission(_ request: PermissionRequest, sessionID: String, title: String) {
+        let asks = "Claude demande à utiliser \(request.toolName)"
+        notifySession(
+            id: sessionID, title: title,
+            body: request.brief.map { $0.isEmpty ? asks : "\(asks) : \($0)" } ?? "\(asks). Ouvre la session pour lire la demande en entier.",
+            permission: (request.id, request.brief == nil ? Self.longPermissionCategory : Self.permissionCategory)
+        )
+    }
+
+    /// A session waits for the user: a permission to give or the end of Claude's turn.
     /// One notification per session, the newest replacing the last.
-    func notifySession(id: String, title: String, body: String, permissionID: String?) {
+    func notifySession(id: String, title: String, body: String, permission: (id: String, category: String)? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.threadIdentifier = id
         var info: [String: String] = [Self.sessionKey: id]
-        if let permissionID {
-            info[Self.permissionKey] = permissionID
-            content.categoryIdentifier = Self.permissionCategory
+        if let permission {
+            info[Self.permissionKey] = permission.id
+            content.categoryIdentifier = permission.category
         }
         content.userInfo = info
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "session-\(id)", content: content, trigger: nil))
@@ -90,7 +106,9 @@ final class WorkflowNotifier: NSObject, UNUserNotificationCenterDelegate, Sendab
 
     /// Asked the first time a workflow starts, when a notification may follow.
     func requestPermission() {
+        #if !KOBO_DEMO
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        #endif
     }
 
     @MainActor
@@ -163,6 +181,7 @@ enum IslandReporter {
     private static let url = URL(string: "http://127.0.0.1:47823/kobo/workflow")!
 
     static func post(_ event: [String: Any]) {
+        #if !KOBO_DEMO
         guard let body = try? JSONSerialization.data(withJSONObject: event) else {
             return
         }
@@ -171,6 +190,7 @@ enum IslandReporter {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         URLSession.shared.dataTask(with: request).resume()
+        #endif
     }
 }
 

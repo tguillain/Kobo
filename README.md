@@ -19,7 +19,7 @@
   <img src=".github/readme/toile.png" width="760" alt="The canvas: four projects with their sessions and idea notes hanging under each icon">
 </p>
 
-When you work on several small projects with Claude Code, the sessions pile up in terminals and you lose track of which one waits for you. Kōbō lays them out on a canvas, grouped by project. A session that works shows its companion typing, one that waits for you lights up with its question, and the old ones fall asleep at the bottom.
+When you work on several small projects with Claude Code, the sessions pile up in terminals and you lose track of which one waits for you. Kōbō lays them out on a canvas, grouped by project. Each project has its colour and its companion, whose posture tells the state: standing on the edge of the card when Claude waits for you, half hidden behind it while Claude works, lying down when the session sleeps. You can answer Claude's question right on the card.
 
 > Kōbō's interface is in French. The pictures here are taken on demo projects.
 
@@ -27,7 +27,7 @@ When you work on several small projects with Claude Code, the sessions pile up i
 
 ### Talk to Claude in a real window
 
-Open a session and you get a conversation, not a terminal: Claude's answers, the tools it used as small chips, and the box it leaves at the end of a turn with the replies you're likely to send. Permission requests show up in the window, so you can allow or deny without hunting for the right terminal. Kōbō drives `claude` itself, so you can start new sessions from the canvas too. Several sessions of the same repository each get their own git worktree, and Kōbō helps you merge and clean them up afterwards.
+Open a session and you get a conversation, not a terminal: Claude's answers, the tools it used on one quiet line you can unfold, and the box it leaves at the end of a turn with the replies you're likely to send. Permission requests show up in the window, so you can allow or deny without hunting for the right terminal. Kōbō drives `claude` itself, so you can start new sessions from the canvas too. Several sessions of the same repository each get their own git worktree, and Kōbō helps you merge and clean them up afterwards.
 
 <p align="center">
   <img src=".github/readme/session.png" width="640" alt="A session window: the request, the tools Claude used, its answer and the next-step box with two replies">
@@ -95,8 +95,10 @@ A copy installed this way follows `main` of this checkout instead of the release
 ## Test
 
 ```bash
-cd Packages/SelfUpdate && swift test
+for package in Permissions GitWorktrees SelfUpdate; do swift test --package-path "Packages/$package"; done
 ```
+
+`Permissions` holds what a permission request shows and when it can be answered, `GitWorktrees` what can be merged or removed.
 
 ## Release
 
@@ -106,7 +108,16 @@ scripts/release.sh 0.2.0 --publish
 
 The script builds and signs Kōbō with the local certificate, zips it, tags the commit and creates the GitHub release with the commit list as notes. Without `--publish` it only builds the zip in `build/release`. Every release must be signed with the same certificate, since a copy only installs an update signed like itself.
 
-The README pictures come from demo projects: `scripts/readme-demo.py <folder>` builds them, and Kōbō reads that folder instead of your home when started with `KOBO_HOME=<folder>`.
+The README pictures come from demo projects: `scripts/readme-demo.py <folder>` builds them, and Kōbō reads that folder instead of your home when started with `KOBO_HOME=<folder>`. `scripts/demo/demo.sh` does all of it in a separate copy, KoboDemo, which never touches your sessions, the `kobo://` links or Claude:
+
+```bash
+scripts/demo/demo.sh build
+scripts/demo/demo.sh capture toile .github/readme/toile.png
+scripts/demo/demo.sh capture fiche .github/readme/journal.png 1280x820
+KOBO_DEMO_DO="wait 1; click 890,28; wait 1" scripts/demo/demo.sh capture bilan .github/readme/session.png 920x780
+scripts/demo/demo.sh capture workflow-editeur .github/readme/workflow.png 1290x886
+scripts/demo/demo.sh clean
+```
 
 ## Privacy
 

@@ -1,43 +1,55 @@
 import SwiftUI
 
+/// Graphite greys for the interface. Colour is left to the projects and their companions (`ProjectColor`),
+/// and to the yellow of the notes.
 enum Theme {
-    static let canvas = Color(hex: 0x121214)
-    static let dot = Color(hex: 0x2A2A2E)
-    static let card = Color(hex: 0x1C1C1F)
-    static let raised = Color(hex: 0x232326)
-    /// Bars and controls floating over the canvas.
-    static let floating = Color(hex: 0x1D1D20)
-    static let secondaryText = Color(hex: 0x9A9A9E)
+    static let canvas = Color(hex: 0x141416)
+    static let dot = Color(hex: 0x303035)
+    /// The background of a session's window.
+    static let window = Color(hex: 0x1A1A1C)
+    /// Panels laid over the canvas, lists and inspectors.
+    static let sheet = Color(hex: 0x1C1C1E)
+    /// A card that needs nothing: a session at work.
+    static let quietCard = Color(hex: 0x212124)
+    /// A block of a workflow.
+    static let block = Color(hex: 0x1F1F22)
+    /// What waits for the user, and what the user says.
+    static let raised = Color(hex: 0x2C2C30)
+    static let code = Color(hex: 0x161618)
 
-    static func rounded(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
-        .system(size: size, weight: weight, design: .rounded)
-    }
-}
+    static let text = Color(hex: 0xF2F2F4)
+    static let bodyText = Color(hex: 0xD6D6DB)
+    static let secondaryText = Color(hex: 0xA6A6AC)
+    static let faintLine = Color(hex: 0x707077)
+    /// The key that does the same as a button, beside its name: on a grey button, on the light one.
+    static let keyOnDark = Color(hex: 0xBEBEC4)
+    static let keyOnLight = Color(hex: 0x56565C)
+    /// Grey words on a lighter ground than the cards: what a field asks for, a note in a popover.
+    static let prompt = Color(hex: 0xB4B4BA)
 
-/// Each project gets a stable colour from its name, used by its icon, its companions and its accents.
-struct ProjectStyle {
-    let color: Color
-    let glyphColor: Color
+    /// Fills of the controls drawn on a panel, from the quietest to the most present.
+    static let control = Color.white.opacity(0.10)
+    static let selected = Color.white.opacity(0.18)
+    static let separator = Color.white.opacity(0.08)
+    static let ring = Color.white.opacity(0.06)
+    /// Laid over the glass of the bars: dense enough for their grey words above a yellow note, and as light as the
+    /// mockup's bars above the canvas.
+    static let bar = Color(hex: 0x2A2A2E).opacity(0.92)
 
-    private static let palette: [(color: UInt32, glyph: UInt32)] = [
-        (0x6E6CF6, 0xFFFFFF),
-        (0x3CC8A0, 0x0E2A22),
-        (0xFF7A59, 0x2E130B),
-        (0xF5B83D, 0x2E2208),
-        (0x4DA3FF, 0x07203A),
-        (0xFF8FB1, 0x3A0F1D),
-        (0x9BD35A, 0x1C2C08),
-    ]
+    /// The sticky notes, the only objects of the canvas with a colour of their own.
+    static let note = Color(hex: 0xF7E27A)
+    static let noteInk = Color(hex: 0x2B2405)
+    static let noteAction = Color(hex: 0x5C4E12)
 
-    init(projectName: String) {
-        var hash: UInt32 = 5381
-        for scalar in projectName.unicodeScalars {
-            hash = (hash &* 33) &+ scalar.value
-        }
-        let entry = Self.palette[Int(hash % UInt32(Self.palette.count))]
-        color = Color(hex: entry.color)
-        glyphColor = Color(hex: entry.glyph)
-    }
+    static let cardRadius: CGFloat = 20
+    static let listRadius: CGFloat = 16
+    static let panelRadius: CGFloat = 26
+    /// Height of the buttons in toolbars and panels, and of the smaller ones inside cards.
+    static let buttonHeight: CGFloat = 36
+    static let smallButtonHeight: CGFloat = 30
+
+    /// Things that open, close or change posture.
+    static let motion = Animation.spring(duration: 0.4, bounce: 0.18)
 }
 
 extension Color {
@@ -50,41 +62,74 @@ extension Color {
     }
 }
 
-struct DotGrid: View {
-    var body: some View {
-        Canvas { context, size in
-            let spacing: CGFloat = 22
-            var path = Path()
-            var y: CGFloat = spacing / 2
-            while y < size.height {
-                var x: CGFloat = spacing / 2
-                while x < size.width {
-                    path.addEllipse(in: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4))
-                    x += spacing
-                }
-                y += spacing
-            }
-            context.fill(path, with: .color(Theme.dot))
+extension ProjectColor {
+    var color: Color { Color(hex: hex) }
+}
+
+extension View {
+    /// A text size with its line height, the words in the middle of the line.
+    func typography(_ size: CGFloat, _ lineHeight: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> some View {
+        // An exact line height leaves all the extra room under the words: bring half of it above them.
+        let ascent = (size * 0.967).rounded()
+        let descent = (size * 0.211).rounded()
+        let shift = ((lineHeight - ascent - descent) / 2).rounded(.down) + ascent - size
+        return font(.system(size: size, weight: weight, design: design))
+            .lineHeight(.exact(points: lineHeight))
+            .padding(.top, shift)
+            .padding(.bottom, -shift)
+    }
+
+    /// The hairline around a panel laid over the canvas.
+    func panelRing(_ radius: CGFloat) -> some View {
+        overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Theme.ring, lineWidth: 1)
+                .allowsHitTesting(false)
         }
-        .background(Theme.canvas)
     }
 }
 
+struct DotGrid: View {
+    var body: some View {
+        SurfaceDots(offset: .zero, scale: 1)
+    }
+}
+
+/// A project's icon: a white drawing on the project's colour, the same everywhere the project appears.
 struct ProjectTile: View {
-    let name: String
-    var size: CGFloat = 36
+    @Environment(SessionStore.self) private var store
+    let path: String
+    var size: CGFloat = 44
 
     var body: some View {
-        let style = ProjectStyle(projectName: name)
-        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-            .fill(style.color)
+        GlyphTile(glyph: store.looks.glyph(of: path), color: store.looks.color(of: path), size: size)
+            .accessibilityHidden(true)
+    }
+}
+
+struct GlyphTile: View {
+    let glyph: ProjectGlyph
+    let color: ProjectColor
+    let size: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * Self.radiusRatio(for: size), style: .continuous)
+            .fill(color.color)
             .frame(width: size, height: size)
             .overlay {
-                Text(name.prefix(1).uppercased())
-                    .font(Theme.rounded(size * 0.5, weight: .heavy))
-                    .foregroundStyle(style.glyphColor)
+                // Drawn into a common square: SF Symbols of one point size are not all as large.
+                Image(systemName: glyph.symbol)
+                    .resizable()
+                    .fontWeight(size > 60 ? .medium : .semibold)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: size * 0.52, height: size * 0.46)
+                    .foregroundStyle(.white)
             }
-            .accessibilityHidden(true)
+    }
+
+    /// 12 at 44 points, 40 at 168: larger tiles are a little less round.
+    private static func radiusRatio(for size: CGFloat) -> CGFloat {
+        size > 100 ? 0.238 : 0.273
     }
 }
 

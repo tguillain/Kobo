@@ -21,6 +21,9 @@ enum KoboPaths {
 
     /// The claude command: the native installer's place first, then Homebrew, npm and the login shell's PATH.
     static let claudeExecutable: URL = {
+        #if KOBO_DEMO
+        return DemoStage.claudeExecutable
+        #else
         let realHome = FileManager.default.homeDirectoryForCurrentUser
         let candidates = [
             realHome.appending(path: ".local/bin/claude"),
@@ -36,6 +39,7 @@ enum KoboPaths {
             return URL(fileURLWithPath: path)
         }
         return candidates[0]
+        #endif
     }()
 
     private static func loginShellLookup() -> String? {

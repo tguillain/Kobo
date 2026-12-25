@@ -23,25 +23,15 @@ enum WorkflowBlockKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var color: UInt32 {
+    /// The name of its `Icon`; a step of Claude is drawn as a companion instead.
+    var symbol: String? {
         switch self {
-        case .trigger: 0xF7E27A
-        case .claude: 0xECECEC
-        case .localAI: 0xC9C8FF
-        case .check: 0x3CC8A0
-        case .human: 0xFF8FB1
-        case .action: 0x8E8E93
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .trigger: "bolt.fill"
-        case .claude: "sparkle"
-        case .localAI: "sparkles"
+        case .trigger: "bolt"
+        case .claude: nil
+        case .localAI: Icon.spark
         case .check: "checkmark"
-        case .human: "person.fill"
-        case .action: "gearshape.fill"
+        case .human: "person"
+        case .action: "gearshape"
         }
     }
 
@@ -130,7 +120,7 @@ struct WorkflowBlock: Codable, Identifiable, Hashable {
         }
     }
 
-    static let size = CGSize(width: 170, height: 66)
+    static let size = CGSize(width: 168, height: 64)
 
     var origin: CGPoint {
         get { CGPoint(x: x, y: y) }
@@ -200,22 +190,31 @@ struct Workflow: Codable, Equatable {
         return order
     }
 
-    /// Lays the blocks out like the mockup: rows of four that turn back on themselves.
+    private static let blocksPerRow = 4
+
+    /// Lays the blocks out in rows of four, each read from left to right.
     mutating func arrange() {
-        let perRow = 4
-        let stepX: Double = 220
-        let stepY: Double = 190
-        for (index, block) in orderedBlocks.enumerated() {
-            let row = index / perRow
-            var column = index % perRow
-            if row % 2 == 1 {
-                column = perRow - 1 - column
+        place { index in
+            CGPoint(x: Double(index % Self.blocksPerRow) * 216, y: Double(index / Self.blocksPerRow) * 200)
+        }
+    }
+
+    /// Whether the blocks are where Kōbō used to put them, in rows that turned back on themselves, never moved since.
+    var hasFormerArrangement: Bool {
+        var former = self
+        former.place { index in
+            let row = index / Self.blocksPerRow
+            let column = index % Self.blocksPerRow
+            return CGPoint(x: 40 + Double(row % 2 == 1 ? Self.blocksPerRow - 1 - column : column) * 220, y: 60 + Double(row) * 190)
+        }
+        return !blocks.isEmpty && former.blocks == blocks
+    }
+
+    private mutating func place(_ position: (Int) -> CGPoint) {
+        for (order, block) in orderedBlocks.enumerated() {
+            if let index = blocks.firstIndex(where: { $0.id == block.id }) {
+                blocks[index].origin = position(order)
             }
-            guard let position = blocks.firstIndex(where: { $0.id == block.id }) else {
-                continue
-            }
-            blocks[position].x = 40 + Double(column) * stepX
-            blocks[position].y = 60 + Double(row) * stepY
         }
     }
 
@@ -425,7 +424,11 @@ final class WorkflowDocument {
             return
         }
         do {
-            workflow = try JSONDecoder().decode(Workflow.self, from: data)
+            var saved = try JSONDecoder().decode(Workflow.self, from: data)
+            if saved.hasFormerArrangement {
+                saved.arrange()
+            }
+            workflow = saved
             loadError = nil
         } catch {
             loadError = "workflow.json n'a pas pu être lu : \(error.localizedDescription)"

@@ -1,6 +1,5 @@
 import SwiftUI
 
-
 struct KoboApp: App {
     @State private var store = SessionStore()
     @State private var loginItem = LoginItem()
@@ -10,7 +9,7 @@ struct KoboApp: App {
             ToileView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 600)
-                .preferredColorScheme(.dark)
+                .koboWindow()
                 .task {
                     WorkflowNotifier.shared.setUp()
                     store.start()
@@ -20,6 +19,9 @@ struct KoboApp: App {
                     store.shutDownLiveSessions()
                 }
                 .modifier(SessionLinkHandler(store: store))
+                #if KOBO_DEMO
+                .modifier(DemoDirector(store: store))
+                #endif
         }
         .defaultSize(width: 1280, height: 820)
         .windowStyle(.hiddenTitleBar)
@@ -59,10 +61,11 @@ struct KoboApp: App {
                 SessionWindow(sessionID: sessionID)
                     .environment(store)
                     .frame(minWidth: 620, minHeight: 480)
-                    .preferredColorScheme(.dark)
+                    .koboWindow()
             }
         }
-        .defaultSize(width: 920, height: 780)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1000, height: 780)
         .handlesExternalEvents(matching: [])
 
         WindowGroup("Tableau", for: BoardReference.self) { $reference in
@@ -70,9 +73,10 @@ struct KoboApp: App {
                 BoardWindow(reference: reference)
                     .environment(store)
                     .frame(minWidth: 700, minHeight: 500)
-                    .preferredColorScheme(.dark)
+                    .koboWindow()
             }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 900)
         .handlesExternalEvents(matching: [])
 
@@ -80,13 +84,21 @@ struct KoboApp: App {
             if let reference {
                 WorkflowWindow(reference: reference)
                     .environment(store)
-                    .frame(minWidth: 1000, minHeight: 600)
-                    .preferredColorScheme(.dark)
+                    .frame(minWidth: 1120, minHeight: 600)
+                    .koboWindow()
             }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .handlesExternalEvents(matching: [])
+    }
+}
+
+private extension View {
+    /// What every window shares: dark, and carets and spinners as light as the text, colour being kept for the projects.
+    func koboWindow() -> some View {
+        preferredColorScheme(.dark)
+            .tint(Theme.text)
     }
 }
 

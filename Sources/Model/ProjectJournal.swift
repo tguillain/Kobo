@@ -74,7 +74,11 @@ struct ProjectJournal {
         if calendar.isDateInYesterday(day) {
             return "Hier"
         }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "fr_FR"))).capitalized(with: Locale(identifier: "fr_FR"))
+        let french = Locale(identifier: "fr_FR")
+        let age = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: .now)).day ?? 0
+        let style: Date.FormatStyle = age < 7 ? .dateTime.weekday(.wide) : .dateTime.weekday(.wide).day().month(.wide)
+        let title = day.formatted(style.locale(french))
+        return title.prefix(1).uppercased(with: french) + title.dropFirst()
     }
 }
 

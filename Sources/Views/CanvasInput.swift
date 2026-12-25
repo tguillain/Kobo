@@ -95,13 +95,13 @@ struct SurfaceDots: View {
 
     var body: some View {
         Canvas { context, size in
-            var spacing = 22 * scale
+            var spacing = 24 * scale
             while spacing < 14 {
                 spacing *= 2
             }
-            let radius = min(1.3, max(0.7, 1.2 * sqrt(scale * 4)))
-            let startX = offset.width.truncatingRemainder(dividingBy: spacing) - spacing
-            let startY = offset.height.truncatingRemainder(dividingBy: spacing) - spacing
+            let radius = min(1.1, max(0.7, 1.1 * sqrt(scale)))
+            let startX = offset.width.truncatingRemainder(dividingBy: spacing) - spacing / 2
+            let startY = offset.height.truncatingRemainder(dividingBy: spacing) - spacing / 2
             var path = Path()
             var y = startY
             while y < size.height + spacing {

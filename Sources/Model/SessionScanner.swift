@@ -69,6 +69,7 @@ struct SummaryAccumulator: Sendable {
     private var lastTool: ToolUse?
     private var model: String?
     private var changedFiles: [String] = []
+    private var nextStep: NextStep?
     private static let replyLimit = 1200
     private static let fileLimit = 8
 
@@ -84,6 +85,7 @@ struct SummaryAccumulator: Sendable {
                 lastTurn = .toolResult
             } else if let text = line.text {
                 lastTurn = .userPrompt
+                nextStep = nil
                 if firstPrompt == nil {
                     firstPrompt = text
                 }
@@ -96,6 +98,7 @@ struct SummaryAccumulator: Sendable {
             if let tool = line.tools.last {
                 lastTool = tool
             }
+            nextStep = line.nextStep ?? nextStep
             for path in line.tools.compactMap(\.filePath) {
                 changedFiles.removeAll { $0 == path }
                 changedFiles.append(path)
@@ -128,7 +131,8 @@ struct SummaryAccumulator: Sendable {
             lastTool: lastTool,
             model: model,
             lastReply: lastAssistantText.map(Self.reply),
-            changedFiles: changedFiles
+            changedFiles: changedFiles,
+            nextStep: nextStep
         )
     }
 

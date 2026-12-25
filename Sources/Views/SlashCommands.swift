@@ -118,14 +118,13 @@ struct SlashCommandList: View {
     let commands: [SlashCommand]
     let selection: Int
     let isLoading: Bool
-    let accent: Color
     let onPick: (SlashCommand) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if commands.isEmpty {
                 Text(isLoading ? "Chargement des commandes…" : "Aucune commande ne correspond.")
-                    .font(.callout)
+                    .typography(13, 18)
                     .foregroundStyle(Theme.secondaryText)
                     .padding(14)
             } else {
@@ -150,8 +149,8 @@ struct SlashCommandList: View {
         }
         .frame(maxHeight: 280)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Theme.raised, in: .rect(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        .background(Theme.raised, in: .rect(cornerRadius: Theme.listRadius, style: .continuous))
+        .panelRing(Theme.listRadius)
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
     }
 
@@ -176,7 +175,7 @@ struct SlashCommandList: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(isSelected ? accent.opacity(0.28) : .clear, in: .rect(cornerRadius: 10, style: .continuous))
+        .background(isSelected ? Theme.control : .clear, in: .rect(cornerRadius: 10, style: .continuous))
         .contentShape(.rect)
     }
 }

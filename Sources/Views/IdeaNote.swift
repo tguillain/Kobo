@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// An idea as a sticky note on the canvas: written in place, dragged onto a project, then launched as a session.
@@ -6,8 +5,6 @@ struct IdeaNote: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let idea: Idea
-    /// The flat note of the tidied canvas: just the words.
-    var isCompact = false
 
     @State private var draft = ""
     @State private var folderName = ""
@@ -16,67 +13,56 @@ struct IdeaNote: View {
     @State private var showsPreparation = false
     @FocusState private var isFocused: Bool
 
-    private static let paper = Color(hex: 0xF7E27A)
-    private static let loosePaper = Color(hex: 0xEDE4C8)
-    private static let ink = Color(hex: 0x2B2405)
-
-    /// A sticky note with its bottom-right corner curling a little.
-    private static let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6, bottomTrailingRadius: 20, topTrailingRadius: 6, style: .continuous)
-
-    private static let flatShape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6, bottomTrailingRadius: 16, topTrailingRadius: 6, style: .continuous)
+    static let width: CGFloat = 192
 
     private var isEditing: Bool {
         store.ideas.editingID == idea.id
     }
 
-    private var projectName: String? {
-        idea.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !isCompact || isEditing {
-                Text("IDÉE · \((projectName ?? "en vrac").uppercased())")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Self.ink)
-            }
-
+        VStack(alignment: .leading, spacing: 0) {
             if isEditing {
-                TextField("Une idée…", text: $draft, axis: .vertical)
+                TextField("Une idée", text: $draft, prompt: Text("Une idée…").foregroundStyle(Theme.noteAction), axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(Theme.rounded(16))
-                    .foregroundStyle(Self.ink)
+                    .typography(16, 21, .semibold, design: .rounded)
                     .lineLimit(1...6)
                     .focused($isFocused)
                     .onSubmit(commit)
                     .onExitCommand(perform: commit)
-                Text("↩ pour valider · glisse-moi vers un projet")
-                    .font(.caption)
-                    .foregroundStyle(Self.ink.opacity(0.6))
             } else {
                 Text(idea.text)
-                    .font(Theme.rounded(isCompact ? 14 : 16))
-                    .lineSpacing(2)
-                    .foregroundStyle(Self.ink)
+                    .typography(16, 21, .semibold, design: .rounded)
                     .fixedSize(horizontal: false, vertical: true)
                     .onTapGesture(count: 2, perform: edit)
-                if !isCompact {
-                    actions
-                }
+                    .help("Double-clic : modifier")
+            }
+            Spacer(minLength: 12)
+            if isEditing {
+                Text("⏎ pour garder")
+                    .typography(12, 16, .medium)
+                    .foregroundStyle(Theme.noteAction)
+            } else {
+                action
             }
         }
-        .padding(isCompact ? 12 : 16)
-        .frame(width: 250, alignment: .leading)
-        .background(idea.projectPath == nil ? Self.loosePaper : Self.paper, in: isCompact ? Self.flatShape : Self.shape)
-        .rotationEffect(.degrees(isCompact ? 0 : -2))
-        .shadow(color: .black.opacity(isCompact ? 0 : 0.35), radius: 12, y: 10)
+        .foregroundStyle(Theme.noteInk)
+        .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))
+        .frame(width: Self.width, alignment: .leading)
+        .frame(minHeight: 120)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Theme.note)
+                .shadow(color: .black.opacity(0.3), radius: 7, y: 6)
+        }
+        .keptInView(isEditing, in: store.layout)
         .draggable(idea.id.uuidString) {
             Text(idea.text)
-                .font(Theme.rounded(15))
-                .foregroundStyle(Self.ink)
-                .padding(12)
-                .frame(width: 240, alignment: .leading)
-                .background(Self.paper, in: .rect(cornerRadius: 8))
+                .typography(16, 21, .semibold, design: .rounded)
+                .foregroundStyle(Theme.noteInk)
+                .padding(16)
+                .frame(width: Self.width, alignment: .leading)
+                .background(Theme.note, in: .rect(cornerRadius: 4, style: .continuous))
         }
         .contextMenu {
             Button("Modifier", action: edit)
@@ -114,24 +100,16 @@ struct IdeaNote: View {
     }
 
     @ViewBuilder
-    private var actions: some View {
+    private var action: some View {
         if idea.projectPath != nil {
-            HStack {
-                Button {
+            HStack(spacing: 6) {
+                NoteButton("Lancer une session") {
                     if store.ai.isReady {
                         showsPreparation = true
                     } else {
                         launch()
                     }
-                } label: {
-                    Text("Lancer une session →")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Self.ink, in: .capsule)
-                        .foregroundStyle(Self.paper)
                 }
-                .buttonStyle(.plain)
                 .help(store.ai.isReady
                       ? "L'IA locale prépare la consigne, puis tu lances la session"
                       : "Ouvre une session dans le projet avec cette idée comme première demande")
@@ -143,70 +121,52 @@ struct IdeaNote: View {
                         showsPreparation = false
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if idea.preparation != nil {
-                    Image(systemName: "sparkle")
-                        .font(.caption)
-                        .foregroundStyle(Self.ink.opacity(0.6))
+                    Icon(Icon.spark, size: 12)
+                        .foregroundStyle(Theme.noteAction)
                         .help("La consigne pour Claude est prête")
+                        .accessibilityLabel("Consigne prête")
                 }
             }
         } else if isCreatingFolder {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Cette idée n'a pas de projet. On crée le dossier ?")
-                    .font(.caption)
-                    .foregroundStyle(Self.ink.opacity(0.75))
-                HStack(spacing: 6) {
-                    Text("~/Projects/")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Self.ink.opacity(0.6))
-                    TextField("Nom", text: $folderName)
-                        .textFieldStyle(.plain)
-                        .font(.caption.monospaced().weight(.semibold))
-                        .foregroundStyle(Self.ink)
-                        .onSubmit(createFolder)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Self.ink.opacity(0.08), in: .rect(cornerRadius: 6))
-                if let folderError {
-                    Text(folderError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-                HStack {
-                    Button("Annuler") {
-                        isCreatingFolder = false
-                    }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundStyle(Self.ink.opacity(0.7))
-                    Spacer()
-                    Button(action: createFolder) {
-                        Text("Créer le dossier")
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Self.ink, in: .capsule)
-                            .foregroundStyle(Self.loosePaper)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(folderName.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
+            folderForm
         } else {
+            NoteButton("Créer un projet…") {
+                folderName = idea.suggestedFolderName
+                isCreatingFolder = true
+            }
+            .help("Crée le dossier du projet et y range l'idée")
+        }
+    }
+
+    private var folderForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Nouveau dossier dans ~/Projects")
+                    .typography(11, 14)
+                    .foregroundStyle(Theme.noteAction)
+                TextField("Nom du dossier", text: $folderName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(Theme.noteInk.opacity(0.08), in: .rect(cornerRadius: 6, style: .continuous))
+                    .onSubmit(createFolder)
+            }
+            if let folderError {
+                Text(folderError)
+                    .typography(12, 16, .medium)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
-                Text("Sans projet")
-                    .font(.caption)
-                    .foregroundStyle(Self.ink.opacity(0.6))
-                Spacer()
-                Button("Créer un projet…") {
-                    folderName = idea.suggestedFolderName
-                    isCreatingFolder = true
+                NoteButton("Annuler", showsChevron: false) {
+                    isCreatingFolder = false
+                    folderError = nil
                 }
-                .buttonStyle(.plain)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Self.ink)
+                Spacer(minLength: 0)
+                NoteButton("Créer", action: createFolder)
+                    .disabled(folderName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
     }
@@ -260,72 +220,75 @@ struct IdeaNote: View {
     }
 }
 
-/// The ideas that belong to no project yet, in the last column of the canvas.
-struct LooseIdeasColumn: View {
-    @Environment(SessionStore.self) private var store
-    let onMove: (CGSize, Bool) -> Void
-    @State private var isTargeted = false
+/// The line at the bottom of a note that does something with it.
+private struct NoteButton: View {
+    let title: String
+    var showsChevron = true
+    let action: () -> Void
 
-    private var ideas: [Idea] {
-        store.ideas.pending(in: nil)
+    init(_ title: String, showsChevron: Bool = true, action: @escaping () -> Void) {
+        self.title = title
+        self.showsChevron = showsChevron
+        self.action = action
     }
 
     var body: some View {
-        let isTidy = store.layout.arrangement != nil
-        VStack(alignment: .leading, spacing: isTidy ? 12 : 14) {
-            HStack(spacing: 10) {
-                if isTidy {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color(hex: 0x2C2C30))
-                        .frame(width: 36, height: 36)
-                        .overlay {
-                            Image(systemName: "line.3.horizontal")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(hex: 0xC7C7CC))
-                        }
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
                 }
-                Text("En vrac")
-                    .font(Theme.rounded(isTidy ? 17 : 22, weight: .heavy))
             }
-            .padding(.bottom, isTidy ? 0 : 4)
+            .typography(12, 16, .semibold)
+            .foregroundStyle(Theme.noteAction)
+            .padding(.vertical, 4)
             .contentShape(.rect)
-                .gesture(
-                    DragGesture(minimumDistance: 3, coordinateSpace: .global)
-                        .onChanged { onMove($0.translation, false) }
-                        .onEnded { onMove($0.translation, true) }
-                )
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -4)
+    }
+}
+
+/// The ideas that belong to no project yet, a group of the canvas like a project.
+struct LooseIdeasColumn: View {
+    @Environment(SessionStore.self) private var store
+    @State private var isTargeted = false
+
+    var body: some View {
+        let ideas = store.ideas.pending(in: nil)
+
+        VStack(alignment: .leading, spacing: 12) {
+            Text("En vrac")
+                .typography(15, 20, .bold, design: .rounded)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                .modifier(GroupMover(key: ToileLayout.looseIdeasKey))
                 .help("Glisser pour déplacer")
             if ideas.count >= LooseIdeaGroups.minimumIdeas || store.ai.ideaGroups != nil {
                 LooseIdeaGroups(ideas: ideas)
             }
             if let groups = store.ai.ideaGroups {
                 let grouped = Set(groups.flatMap(\.ideaIDs))
-                ForEach(ideas.filter { !grouped.contains($0.id) }) { idea in
-                    IdeaNote(idea: idea, isCompact: isTidy)
-                }
+                ForEach(ideas.filter { !grouped.contains($0.id) }) { IdeaNote(idea: $0) }
                 ForEach(groups, id: \.self) { group in
                     let members = group.ideaIDs.compactMap { id in ideas.first { $0.id == id } }
                     if !members.isEmpty {
                         Text(group.title)
-                            .font(.system(size: 11, weight: .bold))
-                            .tracking(0.6)
-                            .textCase(.uppercase)
-                            .foregroundStyle(.secondary)
+                            .typography(12, 16, .semibold)
+                            .foregroundStyle(Theme.secondaryText)
                             .padding(.top, 6)
-                        ForEach(members) { idea in
-                            IdeaNote(idea: idea, isCompact: isTidy)
-                        }
+                        ForEach(members) { IdeaNote(idea: $0) }
                     }
                 }
             } else {
-                ForEach(ideas) { idea in
-                    IdeaNote(idea: idea, isCompact: isTidy)
-                }
+                ForEach(ideas) { IdeaNote(idea: $0) }
             }
         }
-        .frame(width: isTidy ? 250 : 280, alignment: .leading)
-        .padding(10)
-        .background(isTargeted ? Color.white.opacity(0.05) : .clear, in: .rect(cornerRadius: 16))
+        .frame(width: IdeaNote.width, alignment: .leading)
+        .padding(ToileLayout.groupMargin)
+        .background(isTargeted ? Color.white.opacity(0.05) : .clear, in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
         .dropDestination(for: String.self) { items, _ in
             for item in items {
                 if let id = UUID(uuidString: item) {
@@ -350,35 +313,26 @@ struct IdeaPreparationView: View {
     @State private var isThinking = false
     @State private var failure: String?
 
-    private static let field = Color(hex: 0x252528)
-    private static let lavender = Color(hex: 0xC9C8FF)
-
     var body: some View {
-        let style = ProjectStyle(projectName: idea.projectPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
-
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkle")
-                    .foregroundStyle(Self.lavender)
+                Icon(Icon.spark, size: 13)
                 Text(isThinking ? "L'IA locale prépare ton idée…" : "L'IA locale a préparé ton idée")
-                    .font(.system(size: 13, weight: .semibold))
+                    .typography(13, 18, .semibold)
                 Spacer()
                 if isThinking {
                     ProgressView()
                         .controlSize(.small)
+                        .frame(width: 28, height: 28)
                 } else {
-                    Button {
+                    IconButton(title: "Refaire la consigne", symbol: "arrow.clockwise", size: 28, iconSize: 13) {
                         Task { await prepare() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
                     }
-                    .buttonStyle(.borderless)
-                    .help("Refaire la consigne")
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                caption("CONSIGNE POUR CLAUDE")
+                caption("Consigne pour Claude")
                 TextEditor(text: $prompt)
                     .font(.system(size: 13))
                     .lineSpacing(3)
@@ -386,43 +340,31 @@ struct IdeaPreparationView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 8)
                     .frame(height: 118)
-                    .background(Self.field, in: .rect(cornerRadius: 12, style: .continuous))
+                    .background(Theme.control, in: .rect(cornerRadius: 12, style: .continuous))
                     .opacity(isThinking ? 0.5 : 1)
                     .disabled(isThinking)
             }
 
             if !files.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    caption("FICHIERS PROBABLES")
-                    FlowLayout(spacing: 6) {
-                        ForEach(files, id: \.self) { file in
-                            Text(file)
-                                .font(.system(size: 12))
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Self.field, in: .capsule)
-                                .help(file)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    caption("Fichiers probables")
+                    Text(files.joined(separator: ", "))
+                        .typography(13, 18)
+                        .textSelection(.enabled)
                 }
             }
 
             if !size.isEmpty {
-                HStack(spacing: 6) {
-                    Text("Taille estimée :")
-                        .foregroundStyle(Color(hex: 0xC7C7CC))
+                VStack(alignment: .leading, spacing: 4) {
+                    caption("Taille estimée")
                     Text(size)
-                        .fontWeight(.bold)
-                        .foregroundStyle(Self.lavender)
+                        .typography(13, 18)
                 }
-                .font(.system(size: 12))
             }
 
             if let failure {
-                Text(failure)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .typography(12, 16)
             }
 
             HStack(spacing: 8) {
@@ -431,26 +373,17 @@ struct IdeaPreparationView: View {
                     save()
                     onLater()
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color(hex: 0xC7C7CC))
-                .padding(.horizontal, 6)
-                Button {
+                .buttonStyle(.kobo(.secondary))
+                Button("Lancer la session") {
                     save()
                     onLaunch()
-                } label: {
-                    Text("Lancer une session →")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(style.color, in: .capsule)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.kobo(.primary))
                 .disabled(isThinking || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
-            .font(.system(size: 13))
         }
+        .foregroundStyle(Theme.text)
         .padding(18)
         .frame(width: 380)
         .task {
@@ -465,7 +398,7 @@ struct IdeaPreparationView: View {
 
     private func caption(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
+            .typography(12, 16)
             .foregroundStyle(Theme.secondaryText)
     }
 
@@ -516,28 +449,24 @@ private struct LooseIdeaGroups: View {
 
     var body: some View {
         let ai = store.ai
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             if isWorking {
                 ProgressView()
                     .controlSize(.small)
                 Text("Je range tes idées…")
+                    .typography(12, 16)
+                    .foregroundStyle(Theme.secondaryText)
             } else if ai.ideaGroups != nil {
-                Button("Regrouper autrement", systemImage: "arrow.triangle.2.circlepath") {
-                    run(fresh: true)
-                }
-                .disabled(ai.status != .ready || ideas.count < Self.minimumIdeas)
-                Button("Défaire", systemImage: "arrow.uturn.backward") {
+                Button("Regrouper autrement") { run(fresh: true) }
+                    .disabled(ai.status != .ready || ideas.count < Self.minimumIdeas)
+                Button("Défaire") {
                     withAnimation(.snappy) { ai.ungroupLooseIdeas() }
                 }
             } else if ai.status == .ready {
-                Button("Regrouper par thème", systemImage: "sparkles") {
-                    run(fresh: false)
-                }
+                Button("Regrouper par thème") { run(fresh: false) }
             }
         }
-        .buttonStyle(.plain)
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(.secondary)
+        .buttonStyle(SubtitleButtonStyle())
         .help(failure ?? "Ton IA locale range les idées par thème, sans rien envoyer en ligne")
     }
 

@@ -141,7 +141,8 @@ enum TranscriptEntry {
                 tools.append(ToolUse(
                     name: displayName(forTool: name),
                     detail: toolDetail(input),
-                    filePath: writesFile ? input?["file_path"] as? String : nil
+                    filePath: writesFile ? input?["file_path"] as? String : nil,
+                    command: name == "Bash" ? input?["command"] as? String : nil
                 ))
             default:
                 break

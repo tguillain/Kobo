@@ -1,38 +1,6 @@
 import Foundation
 import Observation
-
-/// A tool Claude asks to use, waiting for the user's answer in the session window.
-struct PermissionRequest: Identifiable, @unchecked Sendable {
-    let id: String
-    let toolName: String
-    /// The tool's own name, `mcp__kobo__request_validation` for a workflow validation.
-    var rawToolName = ""
-    let input: [String: Any]
-    let description: String?
-    let suggestions: [Any]
-
-    var summary: String? {
-        for key in ["command", "file_path", "url", "pattern", "query", "path"] {
-            if let value = input[key] as? String, !value.isEmpty {
-                return value
-            }
-        }
-        return nil
-    }
-
-    var explanation: String? {
-        (input["description"] as? String) ?? description
-    }
-
-    /// A workflow step waiting for the user's go-ahead rather than a tool to allow.
-    var isValidation: Bool {
-        rawToolName == NextStepServer.fullValidationToolName
-    }
-
-    var validationSummary: String {
-        (input["summary"] as? String) ?? ""
-    }
-}
+import Permissions
 
 /// How a turn ended, for a workflow waiting on it.
 struct TurnResult {
@@ -162,7 +130,11 @@ final class LiveSession {
 
     @ObservationIgnored nonisolated(unsafe) static var attentionHandler: (@MainActor (LiveSession, Attention) -> Void)?
 
+    /// `always` also keeps the rules proposed with the request (`StandingRule`).
     func allow(_ request: PermissionRequest, always: Bool = false) {
+        guard isWaiting(request) else {
+            return
+        }
         onPermissionAnswer?(request, true)
         var response: [String: Any] = ["behavior": "allow", "updatedInput": request.input]
         if always, !request.suggestions.isEmpty {
@@ -172,8 +144,16 @@ final class LiveSession {
     }
 
     func deny(_ request: PermissionRequest) {
+        guard isWaiting(request) else {
+            return
+        }
         onPermissionAnswer?(request, false)
         answer(request, with: ["behavior": "deny", "message": "L'utilisateur a refusé depuis Kōbō."])
+    }
+
+    /// A request is answered once, and not after Claude Code took it back.
+    private func isWaiting(_ request: PermissionRequest) -> Bool {
+        permissions.contains { $0.id == request.id }
     }
 
     func interrupt() {
@@ -358,14 +338,7 @@ final class LiveSession {
                   request["subtype"] as? String == "can_use_tool" else {
                 return
             }
-            let permission = PermissionRequest(
-                id: requestID,
-                toolName: (request["display_name"] as? String) ?? (request["tool_name"] as? String) ?? "Outil",
-                rawToolName: (request["tool_name"] as? String) ?? "",
-                input: (request["input"] as? [String: Any]) ?? [:],
-                description: request["description"] as? String,
-                suggestions: (request["permission_suggestions"] as? [Any]) ?? []
-            )
+            let permission = PermissionRequest(id: requestID, request: request, validationTool: NextStepServer.fullValidationToolName)
             permissions.append(permission)
             onPermissionRequest?(permission)
             Self.attentionHandler?(self, .permission(permission))

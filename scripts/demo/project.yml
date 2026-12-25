@@ -1,0 +1,49 @@
+# Kōbō on demo projects, to take pictures and try changes without touching the installed copy: another bundle
+# identifier, no kobo:// links, no Island, no notification, and a stand-in for the claude command.
+# scripts/demo/demo.sh generates and builds it. Nothing here is part of project.yml.
+name: KoboDemo
+options:
+  bundleIdPrefix: com.tguillain
+  deploymentTarget:
+    macOS: "27.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  GitWorktrees:
+    path: ../../Packages/GitWorktrees
+  Permissions:
+    path: ../../Packages/Permissions
+  SelfUpdate:
+    path: ../../Packages/SelfUpdate
+targets:
+  KoboDemo:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../../Sources
+        excludes:
+          - Info.plist
+      - path: DemoStage.swift
+      - path: DemoCompanionBoard.swift
+    dependencies:
+      - package: GitWorktrees
+      - package: Permissions
+      - package: SelfUpdate
+    info:
+      path: ../../build/demo/Info.plist
+      properties:
+        CFBundleDisplayName: Kōbō démo
+        CFBundleName: Kōbō démo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tguillain.kobo.demo
+        PRODUCT_NAME: KoboDemo
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG KOBO_DEMO
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        GENERATE_INFOPLIST_FILE: YES

@@ -1,5 +1,7 @@
 import Foundation
+import GitWorktrees
 import Observation
+import Permissions
 
 /// One run of a project's workflow: Kōbō goes from block to block along the links. Claude's steps share one
 /// session, in a worktree of its own; checks and actions that are plain commands run in that folder; the steps
@@ -89,6 +91,19 @@ final class WorkflowRun: Identifiable {
 
     var isActive: Bool {
         status == .running
+    }
+
+    var hasFailed: Bool {
+        if case .failed = status { true } else { false }
+    }
+
+    /// Where the run is, in a line: « Correction de bug, étape « Tests OK ? » ».
+    var shortDescription: String {
+        let step = currentBlock.map { "« \($0.title) »" }
+        if hasFailed {
+            return "\(workflow.name), " + (step.map { "échec à l'étape \($0)" } ?? "échec au départ")
+        }
+        return "\(workflow.name), " + (step.map { "étape \($0)" } ?? "démarrage")
     }
 
     /// The validation the run waits for, to answer from the workflow window as well.
@@ -326,8 +341,12 @@ final class WorkflowRun: Identifiable {
     }
 
     private func mergeWorktree() async -> Outcome {
-        guard let worktreeName, let status = await Worktrees.status(repositoryPath: repositoryPath, name: worktreeName) else {
-            return .failure("La copie de travail n'existe plus.")
+        guard let worktreeName else {
+            return .failure("Ce workflow n'a pas de copie de travail.")
+        }
+        let state = await Worktrees.state(repositoryPath: repositoryPath, name: worktreeName)
+        guard let status = state.status else {
+            return .failure(state == .missing ? "La copie de travail n'existe plus." : state.summary)
         }
         guard status.hasWork else {
             return .success("Rien à fusionner : \(status.summary.lowercased()).")

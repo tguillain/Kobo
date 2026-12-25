@@ -17,7 +17,10 @@ enum LastTurn: Sendable, Hashable {
 struct ToolUse: Sendable, Hashable {
     let name: String
     let detail: String?
+    /// The file a tool wrote.
     var filePath: String? = nil
+    /// The shell command, in full, of a Bash use.
+    var command: String? = nil
 }
 
 struct SessionSummary: Identifiable, Hashable, Sendable {
@@ -37,6 +40,8 @@ struct SessionSummary: Identifiable, Hashable, Sendable {
     var lastReply: String? = nil
     /// Files the session wrote, most recent last.
     var changedFiles: [String] = []
+    /// The box Claude left at the end of its last turn, as long as nobody has answered since.
+    var nextStep: NextStep? = nil
 
     private static let worktreeMarker = "/.claude/worktrees/"
 
@@ -61,6 +66,31 @@ struct SessionSummary: Identifiable, Hashable, Sendable {
 
     var projectName: String {
         URL(fileURLWithPath: repositoryPath).lastPathComponent
+    }
+
+    /// Where the session works, said under its title: « Atlas, branche main », « Atlas, copie de travail import-gpx ».
+    func place(worktree: String? = nil) -> String {
+        if let worktree = worktreeName ?? worktree {
+            return "\(projectName), copie de travail \(worktree)"
+        }
+        guard let gitBranch, gitBranch != "HEAD" else {
+            return projectName
+        }
+        return "\(projectName), branche \(gitBranch)"
+    }
+
+    /// What a working session is busy with: « Concentré sur ProfileView.swift », « Lance les tests ».
+    var focus: String {
+        guard let tool = lastTool else {
+            return "Travaille…"
+        }
+        if let path = tool.filePath {
+            return "Concentré sur \(URL(fileURLWithPath: path).lastPathComponent)"
+        }
+        if let phrase = ToolPhrase.present(tool) {
+            return phrase
+        }
+        return tool.detail.map { "\(tool.name), \($0)" } ?? "Utilise \(tool.name)"
     }
 
     var isFromClaudeDesktop: Bool {

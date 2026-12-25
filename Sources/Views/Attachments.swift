@@ -130,6 +130,7 @@ struct AttachmentStrip: View {
                         }
                         .buttonStyle(.plain)
                         .offset(x: 5, y: -5)
+                        .accessibilityLabel("Retirer \(attachment.name)")
                         .help("Retirer \(attachment.name)")
                     }
                 }
@@ -165,7 +166,7 @@ struct AttachmentStrip: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 40)
-            .background(Theme.card, in: .rect(cornerRadius: 10, style: .continuous))
+            .background(Theme.control, in: .rect(cornerRadius: 10, style: .continuous))
         }
     }
 }

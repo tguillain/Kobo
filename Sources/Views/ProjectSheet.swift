@@ -1,136 +1,189 @@
-import AppKit
 import SwiftUI
 
 enum ProjectSheetTab: String, Hashable, CaseIterable {
-    case rules
     case journal
     case sessions
+    case rules
     case workflow
 
     var title: String {
         switch self {
-        case .rules: "Règles"
         case .journal: "Journal"
         case .sessions: "Sessions"
+        case .rules: "Règles"
         case .workflow: "Workflow"
         }
     }
 }
 
-/// A project's page, opened from its icon on the canvas: the rules every session reads, the journal of what was done, and its sessions.
+/// A project's page, beside the canvas: where it stands, the journal of what was done, its sessions, the rules
+/// every session reads and its workflow.
 struct ProjectSheet: View {
     @Environment(SessionStore.self) private var store
-    @Environment(\.openWindow) private var openWindow
     let repositoryPath: String
+    @Binding var tab: ProjectSheetTab
     let onClose: () -> Void
 
-    @State private var tab: ProjectSheetTab
-
-    init(repositoryPath: String, initialTab: ProjectSheetTab = .journal, onClose: @escaping () -> Void) {
-        self.repositoryPath = repositoryPath
-        self.onClose = onClose
-        _tab = State(initialValue: initialTab)
-    }
-
-    private var name: String {
-        URL(fileURLWithPath: repositoryPath).lastPathComponent
-    }
+    /// The margins of everything on the page, and the height the tabs float over.
+    static let margin: CGFloat = 40
+    private static let tabsHeight: CGFloat = 72
 
     var body: some View {
-        let style = ProjectStyle(projectName: name)
-        let sessions = store.sessions(ofRepository: repositoryPath).filter { !store.isArchived($0) }
-
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(name)
-                        .font(Theme.rounded(30, weight: .heavy))
-                    Text(subtitle(sessionCount: sessions.count))
-                        .font(.callout)
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        VStack(spacing: 0) {
+            if tab == .rules {
+                VStack(alignment: .leading, spacing: 28) {
+                    ProjectHeader(repositoryPath: repositoryPath)
+                    RulesTab(repositoryPath: repositoryPath)
                 }
-                Spacer()
-                tabs(accent: style.color)
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .frame(width: 30, height: 30)
-                        .background(Theme.raised, in: .circle)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .help("Fermer la fiche")
-            }
-
-            switch tab {
-            case .rules:
-                RulesTab(repositoryPath: repositoryPath, projectName: name, accent: style.color)
-            case .journal:
-                JournalTab(repositoryPath: repositoryPath, accent: style.color)
-            case .sessions:
-                SessionsTab(repositoryPath: repositoryPath, projectName: name, sessions: sessions, accent: style.color)
-            case .workflow:
-                WorkflowTab(repositoryPath: repositoryPath, accent: style.color)
-            }
-        }
-        .padding(30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(hex: 0x1C1C1F), in: .rect(cornerRadius: 28, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.06))
-        }
-        .shadow(color: .black.opacity(0.45), radius: 40, y: 12)
-    }
-
-    private func subtitle(sessionCount: Int) -> String {
-        var parts = [repositoryPath.replacingOccurrences(of: KoboPaths.home.path, with: "~")]
-        parts.append(sessionCount == 1 ? "1 session" : "\(sessionCount) sessions")
-        if let branch = GitInfo.branch(at: repositoryPath) {
-            parts.append("branche \(branch)")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private func tabs(accent: Color) -> some View {
-        HStack(spacing: 2) {
-            ForEach(ProjectSheetTab.allCases, id: \.self) { item in
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        tab = item
-                    }
-                } label: {
-                    Text(item.title)
-                        .font(.system(size: 14, weight: tab == item ? .semibold : .regular))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
-                        .background {
-                            if tab == item {
-                                Capsule().fill(accent)
-                            }
+                .padding(.top, Self.tabsHeight)
+                .padding(.horizontal, Self.margin)
+                .padding(.bottom, 24)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        ProjectHeader(repositoryPath: repositoryPath)
+                        switch tab {
+                        case .journal: JournalTab(repositoryPath: repositoryPath)
+                        case .sessions: SessionsTab(repositoryPath: repositoryPath)
+                        case .workflow: WorkflowTab(repositoryPath: repositoryPath)
+                        case .rules: EmptyView()
                         }
-                        .foregroundStyle(tab == item ? .white : .primary.opacity(0.85))
-                        .contentShape(.capsule)
+                    }
+                    .padding(.top, Self.tabsHeight)
+                    .padding(.horizontal, Self.margin)
+                    .padding(.bottom, 24)
                 }
-                .buttonStyle(.plain)
+                .scrollIndicators(.automatic)
+                if tab == .journal {
+                    JournalFooter(repositoryPath: repositoryPath)
+                }
             }
         }
-        .padding(4)
-        .background(Theme.raised, in: .capsule)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) {
+            SegmentedTabs(values: ProjectSheetTab.allCases, title: \.title, selection: $tab)
+                .frame(maxWidth: 400)
+                .padding(.horizontal, 60)
+                .padding(.top, 12)
+                .accessibilityLabel("Rubriques de la fiche")
+        }
+        .overlay(alignment: .topTrailing) {
+            IconButton(title: "Fermer la fiche", symbol: "xmark", iconSize: 14, backdrop: .glass, help: "Fermer la fiche (Échap)", action: onClose)
+                .keyboardShortcut(.cancelAction)
+                .padding(12)
+        }
+        .foregroundStyle(Theme.text)
+        .background(Theme.sheet)
+        .clipShape(.rect(cornerRadius: Theme.panelRadius, style: .continuous))
+        .panelRing(Theme.panelRadius)
+        .shadow(color: .black.opacity(0.45), radius: 32, y: 24)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Fiche \(URL(fileURLWithPath: repositoryPath).lastPathComponent)")
     }
 }
 
-// MARK: Journal
+/// The top of the page: the project's icon, where it is, where it stands and what can be started from here.
+private struct ProjectHeader: View {
+    @Environment(SessionStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    let repositoryPath: String
 
-/// « Où on en est »: the local AI's summary of the last sessions, or the last session's own words while the AI is missing.
-private struct WhereWeAreCard: View {
+    @State private var showsLook = false
+
+    var body: some View {
+        let journal = ProjectJournal(store: store, repositoryPath: repositoryPath)
+
+        HStack(alignment: .top, spacing: 28) {
+            ProjectTile(path: repositoryPath, size: 168)
+                .popover(isPresented: $showsLook, arrowEdge: .bottom) {
+                    ProjectLookPicker(path: repositoryPath)
+                }
+            StandingSummary(repositoryPath: repositoryPath, journal: journal) { summary, credit in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(URL(fileURLWithPath: repositoryPath).lastPathComponent)
+                        .typography(28, 34, .bold, design: .rounded)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(place)
+                        .typography(13, 18)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    summary
+                        .padding(.top, 10)
+                    Spacer(minLength: 14)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            actions(isShort: false)
+                            Spacer(minLength: 0)
+                            credit
+                        }
+                        HStack(spacing: 8) {
+                            actions(isShort: true)
+                            Spacer(minLength: 0)
+                            credit
+                        }
+                    }
+                }
+                .frame(minHeight: 168)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var place: String {
+        let path = repositoryPath.replacingOccurrences(of: KoboPaths.home.path, with: "~")
+        return GitInfo.branch(at: repositoryPath).map { "\(path), branche \($0)" } ?? path
+    }
+
+    @ViewBuilder
+    private func actions(isShort: Bool) -> some View {
+        let sleeping = store.sessions(ofRepository: repositoryPath).filter { !store.isArchived($0) && store.state(of: $0) == .sleeping }
+
+        Button {
+            openWindow.session(store.newSession(in: repositoryPath))
+        } label: {
+            Label(isShort ? "Session" : "Nouvelle session", systemImage: "plus")
+                .fixedSize()
+        }
+        .accessibilityLabel("Nouvelle session")
+        .buttonStyle(.kobo(.primary))
+        .help(store.needsWorktree(in: repositoryPath)
+              ? "Une session tourne déjà : la nouvelle travaillera dans sa propre copie de travail Git"
+              : "Lancer une session Claude dans ce projet")
+        Button {
+            withAnimation(.snappy) {
+                _ = store.ideas.add(in: repositoryPath)
+            }
+        } label: {
+            Label { Text(isShort ? "Idée" : "Nouvelle idée") } icon: { Icon(Icon.note, size: 14) }
+                .fixedSize()
+        }
+        .accessibilityLabel("Nouvelle idée")
+        .buttonStyle(.kobo(.secondary))
+        .help("Écrire une idée sous le projet, sur la toile")
+        Menu {
+            ProjectActions(path: repositoryPath, sleeping: sleeping, onChooseLook: { showsLook = true }, includesCreation: false)
+        } label: {
+            IconLabel(symbol: "ellipsis", backdrop: .filled)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Autres actions")
+        .help("Autres actions")
+    }
+}
+
+/// Where the project stands: the local AI's summary of the last sessions, or the last session's own words while the AI
+/// is missing. Hands over the text and who wrote it, which sit in two places of the header.
+private struct StandingSummary<Content: View>: View {
     @Environment(SessionStore.self) private var store
     let repositoryPath: String
     let journal: ProjectJournal
-    let accent: Color
+    @ViewBuilder let content: (AnyView, AnyView) -> Content
 
     @State private var summary: String?
     @State private var isThinking = false
@@ -142,57 +195,68 @@ private struct WhereWeAreCard: View {
     }
 
     var body: some View {
-        let ai = store.ai
-        let fallback = journal.latestReply?.session.lastReply
-
-        if journal.prompt != nil || fallback != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label(ai.isReady ? "Où on en est · résumé de l'IA locale" : "Où on en est · d'après la dernière session", systemImage: "sparkle")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(accent.mix(with: .white, by: 0.45))
-                    Spacer()
-                    if ai.isReady, !isThinking {
-                        Button {
-                            Task { await summarize(force: true) }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Refaire le résumé")
-                    }
-                }
-                if ai.isReady, isThinking, summary == nil {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("L'IA locale relit les dernières sessions…")
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                } else if ai.isReady, let summary {
-                    Text(summary)
-                        .font(.system(size: 15))
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .opacity(isThinking ? 0.5 : 1)
-                } else if let fallback {
-                    Text(inlineMarkdown(fallback))
-                        .font(.system(size: 15))
-                        .lineSpacing(3)
-                        .lineLimit(8)
-                        .textSelection(.enabled)
-                }
-                if let note = failure ?? ai.statusText {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(accent.mix(with: Theme.card, by: 0.8), in: .rect(cornerRadius: 20, style: .continuous))
-            .task(id: "\(key)|\(ai.isReady)") {
+        content(AnyView(text), AnyView(credit))
+            .task(id: "\(key)|\(store.ai.isReady)") {
                 await summarize(force: false)
+            }
+    }
+
+    private var fallback: String? {
+        journal.latestReply?.session.lastReply
+    }
+
+    private var words: AttributedString? {
+        if store.ai.isReady {
+            if let summary {
+                return AttributedString(summary)
+            }
+            if isThinking {
+                return AttributedString("L'IA locale relit les dernières sessions…")
+            }
+        }
+        return fallback.map(inlineMarkdown)
+    }
+
+    @ViewBuilder
+    private var text: some View {
+        if let words {
+            Text(words)
+                .typography(15, 22)
+                .lineLimit(5)
+                .textSelection(.enabled)
+                .opacity(isThinking ? 0.5 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text("Aucune session dans ce projet pour l'instant.")
+                .typography(15, 22)
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private var credit: some View {
+        if words != nil {
+            let isFromAI = store.ai.isReady && (summary != nil || isThinking)
+            ViewThatFits(in: .horizontal) {
+                Text(isFromAI ? "Résumé par l'IA locale" : "D'après la dernière session")
+                    .typography(12, 16)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize()
+                Color.clear
+                    .frame(width: 0, height: 0)
+            }
+            .help(failure ?? store.ai.statusText ?? "Écrit sur ce Mac, à partir des dernières sessions")
+            if store.ai.isReady {
+                if isThinking {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 28, height: 28)
+                } else {
+                    IconButton(title: "Refaire le résumé", symbol: "arrow.clockwise", size: 28, iconSize: 13, color: Theme.secondaryText) {
+                        Task { await summarize(force: true) }
+                    }
+                }
             }
         }
     }
@@ -223,469 +287,171 @@ private struct WhereWeAreCard: View {
     }
 }
 
+// MARK: Journal
+
+/// The heading of a part of the page.
+struct SheetHeading: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .typography(15, 20, .bold)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A row of the page: a companion or an icon in a 40-point column, then what it is about.
+struct SheetRow<Icon: View, Content: View, Trailing: View>: View {
+    var alignment: VerticalAlignment = .top
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let content: Content
+    @ViewBuilder let trailing: Trailing
+
+    static var inset: CGFloat { 56 }
+
+    var body: some View {
+        HStack(alignment: alignment, spacing: 16) {
+            icon
+                .frame(width: 40, height: 34, alignment: .bottom)
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .padding(.vertical, 14)
+        .contentShape(.rect)
+    }
+}
+
 private struct JournalTab: View {
     @Environment(SessionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let repositoryPath: String
-    let accent: Color
 
     var body: some View {
         let journal = ProjectJournal(store: store, repositoryPath: repositoryPath)
-        let shares = Binding(
-            get: { store.sharesJournal(of: repositoryPath) },
-            set: { store.setSharesJournal($0, of: repositoryPath) }
-        )
+        let color = store.looks.color(of: repositoryPath).color
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                WhereWeAreCard(repositoryPath: repositoryPath, journal: journal, accent: accent)
-
-                HStack {
-                    Toggle("Transmettre ce journal aux nouvelles sessions", isOn: shares)
-                        .toggleStyle(.switch)
-                        .tint(accent)
-                    Spacer()
-                    Text("Tenu par l'app, hors du dépôt")
-                        .font(.callout)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                .help("Les sessions lancées depuis Kōbō reçoivent les derniers messages de Claude de ce projet en plus de CLAUDE.md")
-
-                if journal.entries.isEmpty {
-                    Text("Aucune session dans ce projet pour l'instant.")
-                        .foregroundStyle(Theme.secondaryText)
-                        .padding(.top, 20)
-                }
-
-                ForEach(journal.days) { day in
-                    Text(day.title.uppercased())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.secondaryText)
-                        .padding(.top, 8)
-                    ForEach(day.entries) { entry in
-                        Button {
-                            openWindow.session(entry.session.id)
-                        } label: {
-                            JournalEntryCard(entry: entry, accent: accent)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(journal.days) { day in
+                SheetHeading(day.title)
+                    .padding(.top, day.id == journal.days.first?.id ? 0 : 14)
+                    .padding(.bottom, 6)
+                ForEach(day.entries) { entry in
+                    Button {
+                        openWindow.session(entry.session.id)
+                    } label: {
+                        JournalEntryRow(entry: entry, color: color)
+                    }
+                    .buttonStyle(.plain)
+                    .sessionMenu(entry.session)
+                    .overlay(alignment: .top) {
+                        if entry.id != day.entries.first?.id {
+                            Hairline().padding(.leading, 56)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.bottom, 20)
         }
-        .scrollIndicators(.never)
     }
 }
 
-private struct JournalEntryCard: View {
+private struct JournalEntryRow: View {
     let entry: ProjectJournal.Entry
-    let accent: Color
+    let color: Color
 
     var body: some View {
         let session = entry.session
-        HStack(alignment: .top, spacing: 14) {
-            CompanionView(state: entry.state, color: accent, size: 40)
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(session.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-                if let reply = session.lastReply {
-                    Text(inlineMarkdown(reply))
-                        .font(.system(size: 14))
-                        .foregroundStyle(.primary.opacity(0.85))
-                        .lineSpacing(2)
-                        .lineLimit(4)
-                }
-                if !session.changedFiles.isEmpty {
-                    FlowLayout(spacing: 6) {
-                        ForEach(session.changedFiles.suffix(6), id: \.self) { path in
-                            Text(URL(fileURLWithPath: path).lastPathComponent)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Theme.raised, in: .capsule)
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card.mix(with: .white, by: 0.03), in: .rect(cornerRadius: 20, style: .continuous))
-        .contentShape(.rect(cornerRadius: 20))
-    }
-
-    private var detail: String {
-        let time = entry.session.lastActivity.formatted(.dateTime.hour().minute().locale(Locale(identifier: "fr_FR")))
-        let state = switch entry.state {
-        case .waiting: "t'attend"
-        case .working: "travaille"
-        case .sleeping: "terminée"
-        }
-        let place = entry.session.worktreeName.map { " · copie de travail \($0)" } ?? ""
-        return "\(time) · \(state)\(place)"
-    }
-}
-
-// MARK: Rules
-
-private struct RulesTab: View {
-    let repositoryPath: String
-    let projectName: String
-    let accent: Color
-
-    @State private var text = ""
-    @State private var saved = ""
-    @State private var exists = false
-    @State private var error: String?
-
-    private var rules: ProjectRules {
-        ProjectRules(repositoryPath: repositoryPath)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Label("CLAUDE.md", systemImage: "doc.text")
-                    .font(.headline)
-                Text("Lu automatiquement par chaque session.")
-                    .foregroundStyle(Theme.secondaryText)
-                Spacer()
-                if exists {
-                    Button("Ouvrir dans l'éditeur") {
-                        NSWorkspace.shared.open(rules.url)
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-
-            if !exists && text.isEmpty {
-                VStack(spacing: 14) {
-                    Text("Ce projet n'a pas encore de règles.")
-                        .font(.title3.weight(.semibold))
-                    Text("CLAUDE.md dit à chaque session comment travailler ici : le style, les commandes de build et de test, ce qu'il ne faut pas toucher.")
-                        .foregroundStyle(Theme.secondaryText)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 440)
-                    Button("Écrire les règles") {
-                        text = ProjectRules.starter(projectName: projectName)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .buttonBorderShape(.capsule)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                TextEditor(text: $text)
-                    .font(.system(size: 13.5, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(14)
-                    .background(Theme.card.mix(with: .black, by: 0.2), in: .rect(cornerRadius: 16, style: .continuous))
-
-                HStack {
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer()
-                    if text != saved {
-                        Button("Annuler") {
-                            text = saved
-                        }
-                        Button(exists ? "Enregistrer" : "Créer CLAUDE.md") {
-                            save()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .keyboardShortcut("s", modifiers: .command)
-                    }
-                }
-                .buttonBorderShape(.capsule)
-            }
-        }
-        .task(id: repositoryPath) {
-            load()
-        }
-    }
-
-    private func load() {
-        exists = rules.exists
-        saved = rules.read()
-        text = saved
-        error = nil
-    }
-
-    private func save() {
-        do {
-            try rules.write(text)
-            saved = text
-            exists = true
-            error = nil
-        } catch {
-            self.error = "Impossible d'enregistrer : \(error.localizedDescription)"
-        }
-    }
-}
-
-// MARK: Sessions
-
-// MARK: Workflow
-
-/// The project's workflow at a glance, and the door to its editor.
-private struct WorkflowTab: View {
-    @Environment(SessionStore.self) private var store
-    @Environment(\.openWindow) private var openWindow
-    let repositoryPath: String
-    let accent: Color
-    @State private var workflow: Workflow?
-
-    private var history: [WorkflowRunRecord] {
-        _ = store.workflowHistoryVersion
-        return store.workflowHistory.records(in: repositoryPath).filter { record in
-            record.id != store.latestRun(in: repositoryPath)?.id
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let workflow {
-                Text(workflow.name)
-                    .font(Theme.rounded(20, weight: .heavy))
-                FlowLayout(spacing: 8) {
-                    ForEach(Array(workflow.orderedBlocks.enumerated()), id: \.element.id) { index, block in
-                        HStack(spacing: 7) {
-                            if index > 0 {
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(Theme.secondaryText)
-                            }
-                            WorkflowKindTile(kind: block.kind, size: 18)
-                            Text(block.title)
-                                .foregroundStyle(block.isDisabled ? Theme.secondaryText : .primary)
-                                .strikethrough(block.isDisabled)
-                        }
-                        .font(.system(size: 13))
-                    }
-                }
-                if let trigger = workflow.trigger, trigger.startMode != .manual {
-                    Label("Part tout seul : \(trigger.startSummary.lowercased()), quand Kōbō est ouvert.", systemImage: "clock.arrow.circlepath")
-                        .font(.callout)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                if let run = store.latestRun(in: repositoryPath) {
-                    WorkflowRunBar(run: run)
-                } else {
-                    Text("Lance-le depuis l'éditeur, ou lance une idée de ce projet : elle passera par ce workflow.")
-                        .font(.callout)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                let history = history
-                if !history.isEmpty {
-                    Text("DERNIÈRES EXÉCUTIONS")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.secondaryText)
-                        .padding(.top, 4)
-                    ScrollView {
-                        VStack(spacing: 8) {
-                            ForEach(history) { WorkflowHistoryRow(record: $0) }
-                        }
-                    }
-                    .frame(maxHeight: 320)
-                }
-            } else {
-                Text("Pas encore de workflow")
-                    .font(Theme.rounded(20, weight: .heavy))
-                Text("Un workflow décrit comment une idée devient du code livré : les étapes de Claude, ce que vérifie Kōbō, et quand il attend ton feu vert. L'éditeur propose des modèles pour démarrer.")
-                    .foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button {
-                openWindow(value: WorkflowReference(repositoryPath: repositoryPath))
-            } label: {
-                Text(workflow == nil ? "Créer un workflow" : "Ouvrir l'éditeur")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .background(accent, in: .capsule)
-            }
-            .buttonStyle(.plain)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .task { workflow = WorkflowDocument.read(in: repositoryPath) }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            workflow = WorkflowDocument.read(in: repositoryPath)
-        }
-    }
-}
-
-private struct SessionsTab: View {
-    @Environment(SessionStore.self) private var store
-    @Environment(\.openWindow) private var openWindow
-    let repositoryPath: String
-    let projectName: String
-    let sessions: [SessionSummary]
-    let accent: Color
-
-    @State private var worktrees: [WorktreeStatus] = []
-    @State private var showsArchived = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    if !worktrees.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("COPIES DE TRAVAIL")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Theme.secondaryText)
-                            ForEach(worktrees) { worktree in
-                                let owner = sessions.first { $0.worktreeName == worktree.name }
-                                WorktreePanel(
-                                    repositoryPath: repositoryPath,
-                                    name: worktree.name,
-                                    title: owner?.title ?? "Copie de travail \(worktree.name)",
-                                    sessionID: owner?.id,
-                                    accent: accent,
-                                    onRemoved: { Task { await loadWorktrees() } }
-                                )
-                                .background(Theme.card.mix(with: .white, by: 0.03), in: .rect(cornerRadius: 16, style: .continuous))
-                            }
-                            Text("SESSIONS")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Theme.secondaryText)
-                                .padding(.top, 10)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(sessions) { session in
-                        Button {
-                            openWindow.session(session.id)
-                        } label: {
-                            row(session)
-                        }
-                        .buttonStyle(.plain)
-                        .sessionMenu(session)
-                    }
-                    archivedSection
-                }
-            }
-            .scrollIndicators(.never)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    openWindow.session(store.newSession(in: repositoryPath))
-                } label: {
-                    Label("Nouvelle session dans \(projectName)", systemImage: "plus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(accent)
-                .buttonBorderShape(.capsule)
-                Text(store.needsWorktree(in: repositoryPath)
-                     ? "Une session tourne déjà : la nouvelle travaillera dans sa propre copie de travail Git."
-                     : "Si une autre session tourne déjà, la nouvelle travaillera dans sa propre copie de travail Git.")
-                    .font(.callout)
-                    .foregroundStyle(Theme.secondaryText)
-            }
-        }
-        .task { await loadWorktrees() }
-    }
-
-    /// Sessions put away, folded by default, each one back on the canvas with a click.
-    @ViewBuilder
-    private var archivedSection: some View {
-        let archived = store.archivedSessions(in: repositoryPath)
-        if !archived.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    withAnimation(.snappy) { showsArchived.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(archived.count == 1 ? "1 SESSION ARCHIVÉE" : "\(archived.count) SESSIONS ARCHIVÉES")
-                        Image(systemName: showsArchived ? "chevron.up" : "chevron.down")
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.secondaryText)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                if showsArchived {
-                    ForEach(archived) { session in
-                        HStack(spacing: 10) {
-                            Button {
-                                openWindow.session(session.id)
-                            } label: {
-                                row(session)
-                            }
-                            .buttonStyle(.plain)
-                            .sessionMenu(session)
-                            Button("Remettre") {
-                                withAnimation(.snappy) { store.unarchive(session) }
-                            }
-                            .help("Remettre « \(session.title) » sur la toile")
-                        }
-                        .opacity(0.75)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 14)
-        }
-    }
-
-    private func loadWorktrees() async {
-        worktrees = await Worktrees.list(in: repositoryPath)
-    }
-
-    private func row(_ session: SessionSummary) -> some View {
-        let state = store.state(of: session)
-        let when = session.lastActivity.formatted(.relative(presentation: .named).locale(Locale(identifier: "fr_FR")))
-        let place = session.worktreeName.map { "copie de travail · \($0)" }
-            ?? session.gitBranch.flatMap { $0 == "HEAD" ? nil : "branche \($0)" }
-
-        return HStack(spacing: 14) {
-            CompanionView(state: state, color: accent, size: 36)
+        SheetRow {
+            CompanionView(state: entry.state, color: color, size: 40)
+        } content: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .typography(14, 20, .semibold)
                     .lineLimit(1)
-                Text([label(for: state), when, place].compactMap { $0 }.joined(separator: " · "))
-                    .font(.callout)
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
+                if let words {
+                    Text(words)
+                        .typography(13, 19)
+                        .foregroundStyle(Theme.bodyText)
+                        .lineLimit(2)
+                }
+                if let files {
+                    Text(files)
+                        .typography(12, 16)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                }
             }
-            Spacer()
-            if session.isFromClaudeDesktop {
-                Text("Claude Desktop")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-            }
-            Image(systemName: "chevron.right")
+            .multilineTextAlignment(.leading)
+            .padding(.trailing, 48)
+        } trailing: {
+            Text(session.lastActivity.formatted(.dateTime.hour().minute().locale(Locale(identifier: "fr_FR"))))
+                .typography(13, 20)
+                .monospacedDigit()
                 .foregroundStyle(Theme.secondaryText)
         }
-        .padding(14)
-        .background(Theme.card.mix(with: .white, by: 0.03), in: .rect(cornerRadius: 16, style: .continuous))
-        .contentShape(.rect(cornerRadius: 16))
+        .help(entry.session.worktreeName.map { "Copie de travail \($0)" } ?? "")
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(state)
     }
 
-    private func label(for state: SessionState) -> String {
-        switch state {
-        case .waiting: "T'attend"
-        case .working: "Travaille"
-        case .sleeping: "Terminée"
+    private var words: AttributedString? {
+        if entry.state == .working {
+            return AttributedString(entry.session.focus)
         }
+        // The first paragraph says what was done; the rest is one click away.
+        let opening = entry.session.lastReply?.split(separator: "\n\n", maxSplits: 1).first.map(String.init)
+        return opening.map { inlineMarkdown($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    private var files: String? {
+        guard entry.state != .working else {
+            return entry.session.worktreeName.map { "Copie de travail \($0)" }
+        }
+        let names = entry.session.changedFiles.suffix(6).map { URL(fileURLWithPath: $0).lastPathComponent }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
+
+    private var state: String {
+        switch entry.state {
+        case .waiting: "t'attend"
+        case .working: "travaille"
+        case .sleeping: "fait sa sieste"
+        }
+    }
+}
+
+private struct JournalFooter: View {
+    @Environment(SessionStore.self) private var store
+    let repositoryPath: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Transmettre ce journal aux nouvelles sessions")
+                .typography(13, 18)
+                .accessibilityHidden(true)
+            Text("Tenu par l'app, hors du dépôt")
+                .typography(12, 18)
+                .foregroundStyle(Theme.secondaryText)
+            Spacer(minLength: 0)
+            Toggle("Transmettre ce journal aux nouvelles sessions", isOn: Binding(
+                get: { store.sharesJournal(of: repositoryPath) },
+                set: { store.setSharesJournal($0, of: repositoryPath) }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.regular)
+            .tint(store.looks.color(of: repositoryPath).color)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, ProjectSheet.margin)
+        .frame(height: 60)
+        .overlay(alignment: .top) { Hairline() }
+        .help("Les sessions lancées depuis Kōbō reçoivent les derniers messages de Claude de ce projet en plus de CLAUDE.md")
     }
 }
 

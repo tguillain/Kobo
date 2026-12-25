@@ -1,5 +1,7 @@
+import CoreGraphics
 import Foundation
 import Observation
+import Permissions
 
 /// The ways « Ranger » can tidy the canvas.
 enum ToileArrangement: String, CaseIterable {
@@ -36,10 +38,15 @@ final class ToileLayout {
     private static let viewportKey = "toileViewport"
     private static let arrangementKey = "toileArrangement"
     private static let snapshotKey = "toileBeforeArrangement"
-    /// Width of a tidied column and the space between two.
-    static let tidySlot: Double = 274 + 24
+    private static let tidySlotKey = "toileTidySlot"
+    /// Width of a group on the canvas: a card and the margin around it that lights up under a dragged idea.
+    static let cardWidth: Double = 312
+    static let groupMargin: Double = 12
+    /// From one tidied column to the next.
+    static let tidySlot: Double = cardWidth + 2 * groupMargin
     private static let slotWidth: Double = 380
     private static let gap: Double = 60
+    static let zoomRange: ClosedRange<CGFloat> = 0.25...2
 
     private(set) var positions: [String: CGPoint]
     var offset: CGSize {
@@ -50,10 +57,18 @@ final class ToileLayout {
     }
     @ObservationIgnored private var viewportSave: Task<Void, Never>?
 
-    /// Set while the canvas is tidied: the groups are drawn compact, in a grid.
+    /// Set while the canvas is tidied: the groups sit in a grid.
     private(set) var arrangement: ToileArrangement?
-    /// Asked for from the toolbar; the canvas places the groups once they are drawn compact, then clears it.
+    /// Asked for from the toolbar; the canvas sorts and places the groups, then clears it.
     var pendingArrangement: ToileArrangement?
+    /// The part of the canvas in view, in points, and what the canvas shows there, measured in canvas points.
+    private(set) var viewport: CGSize = .zero
+    /// The width of the canvas in use, from its left edge: a project page may cover the rest.
+    @ObservationIgnored var freeWidth: CGFloat = .infinity
+    @ObservationIgnored private var groupFrames: [String: CGRect] = [:]
+    /// The cards of the sessions that are awake, to know which ones are out of view.
+    private var cardFrames: [String: CGRect] = [:]
+
     /// Where everything was before tidying, to put it back.
     private var snapshot: (positions: [String: CGPoint], offset: CGSize, scale: CGFloat)?
 
@@ -84,7 +99,7 @@ final class ToileLayout {
         arrangement != nil
     }
 
-    /// Starts tidying: remembers the free canvas (unless it is already tidied) and asks for compact groups.
+    /// Starts tidying: remembers the free canvas (unless it is already tidied) and asks for a grid.
     func requestArrangement(_ arrangement: ToileArrangement) {
         if self.arrangement == nil {
             snapshot = (positions, offset, scale)
@@ -94,20 +109,33 @@ final class ToileLayout {
         saveArrangement()
     }
 
-    /// Puts the groups in rows of `perRow`, in `keys` order, each row below the tallest group of the one above.
-    func placeTidy(_ keys: [String], heights: [String: CGFloat], perRow: Int) {
-        let rowGap: Double = 40
+    /// Tidied by a version of Kōbō whose columns had another width: the groups have to be placed again.
+    var needsNewTidying: Bool {
+        arrangement != nil && UserDefaults.standard.double(forKey: Self.tidySlotKey) != Self.tidySlot
+    }
+
+    /// Lines the groups up in rows that fit the window, in `keys` order, each row below the tallest group of the one above,
+    /// and shows them from the top.
+    func placeTidy(_ keys: [String]) {
+        let perRow = max(1, Int((viewport.width - 2 * Self.tidyMargin.width) / Self.tidySlot))
+        let rowGap: Double = 24
         var top: Double = 0
         for start in stride(from: 0, to: keys.count, by: max(perRow, 1)) {
             let row = keys[start..<min(start + perRow, keys.count)]
             for (column, key) in row.enumerated() {
                 positions[key] = CGPoint(x: Double(column) * Self.tidySlot, y: top)
             }
-            top += row.map { Double(heights[$0] ?? 300) }.max().map { $0 + rowGap } ?? 0
+            top += row.map { Double(groupFrames[$0]?.height ?? 300) }.max().map { $0 + rowGap } ?? 0
         }
         pendingArrangement = nil
+        UserDefaults.standard.set(Self.tidySlot, forKey: Self.tidySlotKey)
         save()
+        scale = 1
+        offset = Self.tidyMargin
     }
+
+    /// Room left on the left and above the first tidied group, under the toolbar.
+    private static let tidyMargin = CGSize(width: 48, height: 72)
 
     /// Back to the free canvas as it was before tidying. Nothing was removed, so nothing is lost.
     func undoArrangement() {
@@ -148,6 +176,112 @@ final class ToileLayout {
     func move(_ key: String, to position: CGPoint) {
         positions[key] = position
         save()
+    }
+
+    // MARK: Looking around
+
+    func setViewport(_ size: CGSize) {
+        viewport = size
+        look(at: offset)
+    }
+
+    func measure(group key: String, _ frame: CGRect?) {
+        groupFrames[key] = frame
+    }
+
+    func measure(card sessionID: String, _ frame: CGRect?) {
+        cardFrames[sessionID] = frame
+    }
+
+    /// Moves the view, but never so far that the projects leave the screen.
+    func look(at offset: CGSize) {
+        let content = groupFrames.values.reduce(CGRect.null) { $0.union($1) }
+        let clamped = SurfaceLimits.clamp(offset, content: content, scale: scale, viewport: viewport)
+        if clamped != self.offset {
+            self.offset = clamped
+        }
+    }
+
+    func pan(by delta: CGSize) {
+        look(at: CGSize(width: offset.width + delta.width, height: offset.height + delta.height))
+    }
+
+    /// Zooms while keeping what is under `point` in place; the middle of the view when it is nil.
+    func zoom(by factor: CGFloat, around point: CGPoint? = nil) {
+        let point = point ?? CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+        let newScale = min(max(scale * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        let ratio = newScale / scale
+        let shifted = CGSize(
+            width: point.x - (point.x - offset.width) * ratio,
+            height: point.y - (point.y - offset.height) * ratio
+        )
+        scale = newScale
+        look(at: shifted)
+    }
+
+    private func onScreen(_ frame: CGRect) -> CGRect {
+        CGRect(
+            x: frame.minX * scale + offset.width,
+            y: frame.minY * scale + offset.height,
+            width: frame.width * scale,
+            height: frame.height * scale
+        )
+    }
+
+    /// Sessions that are awake but whose card is out of view.
+    var sessionsOutOfView: [String] {
+        guard viewport.width > 0 else {
+            return []
+        }
+        let view = CGRect(origin: .zero, size: viewport)
+        return cardFrames.filter { !onScreen($0.value).insetBy(dx: 12, dy: 12).intersects(view) }.map(\.key).sorted()
+    }
+
+    /// Whether a part of the canvas is in view, clear of the bars, and drawn large enough to be read.
+    func isReadable(_ frame: CGRect) -> Bool {
+        let area = CGRect(x: 0, y: 44, width: min(freeWidth, viewport.width), height: viewport.height - 44 - 64)
+        return RequestVisibility.isReadable(onScreen(frame), within: area, scale: scale)
+    }
+
+    /// Brings a session's card to the middle of the view.
+    func center(on sessionID: String) {
+        guard let frame = cardFrames[sessionID] else {
+            return
+        }
+        offset = CGSize(width: viewport.width / 2 - frame.midX * scale, height: viewport.height / 2 - frame.midY * scale)
+    }
+
+    /// Moves the view just enough to show a frame of the canvas entirely, clear of the bars.
+    func reveal(_ frame: CGRect) {
+        let shown = onScreen(frame)
+        let area = CGRect(x: 20, y: 64, width: min(freeWidth, viewport.width) - 40, height: viewport.height - 64 - 84)
+        guard area.width > 0, area.height > 0 else {
+            return
+        }
+        // The top left corner wins when the frame is larger than the view.
+        let shift = CGSize(
+            width: max(min(0, area.maxX - shown.maxX), area.minX - shown.minX),
+            height: max(min(0, area.maxY - shown.maxY), area.minY - shown.minY)
+        )
+        if shift != .zero {
+            pan(by: shift)
+        }
+    }
+
+    /// Where to look so a project shows in the `width` left free beside its page, or nil if it already does.
+    func offset(showing key: String, within width: CGFloat) -> CGSize? {
+        guard let frame = groupFrames[key] else {
+            return nil
+        }
+        let shown = onScreen(frame.insetBy(dx: Self.groupMargin, dy: Self.groupMargin))
+        let isShown = shown.minX >= 20 && shown.maxX <= width - 20 && shown.minY >= 48 && shown.minY <= viewport.height / 2
+        guard !isShown else {
+            return nil
+        }
+        return CGSize(
+            width: offset.width + max(20, (width - shown.width) / 2) - shown.minX,
+            height: offset.height + 120 - shown.minY
+        )
     }
 
     private func saveArrangement() {

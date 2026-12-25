@@ -217,13 +217,11 @@ enum TurnUndo {
     }
 }
 
-/// The card under Claude's answer when its turn changed files: which ones, what isn't committed yet,
-/// and the three things you may want next.
-struct TurnReviewCard: View {
+/// One quiet line under Claude's answer when its turn changed files: how many, to look at them or put them back.
+struct TurnReviewLine: View {
     let changes: TurnChanges
     let projectPath: String
     let sessionID: String
-    let accent: Color
     let onShowFile: (String) -> Void
 
     @State private var git: GitState?
@@ -245,7 +243,7 @@ struct TurnReviewCard: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
             if git != nil, !files.isEmpty {
-                card
+                line
             }
         }
         .task(id: changes) {
@@ -265,47 +263,63 @@ struct TurnReviewCard: View {
         }
     }
 
-    /// One quiet line under Claude's reply: which files the turn changed, to look at them or put them back.
-    private var card: some View {
+    private var line: some View {
         HStack(spacing: 6) {
-            Image(systemName: "doc.text")
-            ForEach(Array(files.prefix(3).enumerated()), id: \.element) { index, path in
-                Button(URL(fileURLWithPath: path).lastPathComponent) {
-                    onShowFile(path)
+            Menu {
+                ForEach(files, id: \.self) { path in
+                    Button(URL(fileURLWithPath: path).lastPathComponent) {
+                        onShowFile(path)
+                    }
                 }
-                .help(path)
-                if index < min(files.count, 3) - 1 {
-                    Text(",")
-                }
+            } label: {
+                Text(files.count == 1 ? "1 fichier modifié" : "\(files.count) fichiers modifiés")
             }
-            if files.count > 3 {
-                Text("et \(files.count - 3) autres")
-            }
-            Text(files.count == 1 ? "modifié" : "modifiés")
+            .menuStyle(.button)
+            .buttonStyle(SubtitleButtonStyle())
+            .menuIndicator(.hidden)
+            .help(names(files))
             if git?.isRepository == true {
-                Text("·")
+                dot
                 Button("Voir") {
                     Task { diff = await Git.diff(files: files, in: projectPath) }
                 }
+                .buttonStyle(LineActionStyle())
+                .help("Voir les changements")
             }
             if !undoPlan.isEmpty {
-                Text("·")
-                Button("Annuler") {
+                dot
+                Button("Annuler ce tour") {
                     confirmsUndo = true
                 }
+                .buttonStyle(LineActionStyle())
                 .help("Remettre les fichiers comme avant ce tour")
             }
             if let undoNote {
-                Text("· \(undoNote)")
-                    .foregroundStyle(.orange)
+                dot
+                Text(undoNote)
+                    .typography(12, 16)
             }
         }
-        .buttonStyle(.link)
-        .font(.system(size: 12))
         .foregroundStyle(Theme.secondaryText)
-        .tint(Theme.secondaryText)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var dot: some View {
+        Text("·")
+            .typography(12, 16)
+            .accessibilityHidden(true)
+    }
+
+    /// The part of the line that does something.
+    private struct LineActionStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .typography(12, 16, .medium)
+                .foregroundStyle(Theme.text)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.rect)
+        }
     }
 
     private var undoPlan: TurnUndo.Plan {
@@ -349,7 +363,7 @@ struct TurnReviewCard: View {
     }
 }
 
-/// The diff of the turn's files, coloured like a terminal's.
+/// The diff of the turn's files: added lines stand out, removed ones fade.
 private struct DiffSheet: View {
     let text: String
     let onClose: () -> Void
@@ -358,16 +372,18 @@ private struct DiffSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Changements par rapport au dernier commit")
-                    .font(.headline)
+                    .typography(15, 20, .bold)
                 Spacer()
-                Button("Fermer", action: onClose)
+                IconButton(title: "Fermer", symbol: "xmark", iconSize: 14, backdrop: .filled, help: "Fermer (Échap)", action: onClose)
                     .keyboardShortcut(.cancelAction)
             }
-            .padding(16)
-            Divider()
+            .padding(.leading, 20)
+            .padding(.trailing, 12)
+            .frame(height: 60)
             ScrollView([.vertical, .horizontal]) {
                 if text.isEmpty {
                     Text("Aucune différence avec le dernier commit.")
+                        .typography(13, 18)
                         .foregroundStyle(Theme.secondaryText)
                         .padding(20)
                 } else {
@@ -375,33 +391,35 @@ private struct DiffSheet: View {
                         ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
                             Text(line.isEmpty ? " " : String(line))
                                 .foregroundStyle(color(for: line))
+                                .fontWeight(line.hasPrefix("diff ") ? .semibold : .regular)
+                                .padding(.horizontal, 20)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(background(for: line))
+                                .background(isAdded(line) ? Theme.separator : .clear)
                         }
                     }
-                    .font(.system(size: 12, design: .monospaced))
+                    .typography(12, 18, design: .monospaced)
                     .textSelection(.enabled)
-                    .padding(16)
+                    .padding(.vertical, 16)
                 }
             }
+            .background(Theme.code)
         }
+        .foregroundStyle(Theme.text)
         .frame(minWidth: 760, minHeight: 520)
-        .background(Color(hex: 0x1B1B1E))
+        .presentationBackground(Theme.sheet)
+    }
+
+    private func isAdded(_ line: Substring) -> Bool {
+        line.hasPrefix("+") && !line.hasPrefix("+++")
     }
 
     private func color(for line: Substring) -> Color {
-        if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") {
+        if line.hasPrefix("diff ") || isAdded(line) {
+            return Theme.text
+        }
+        if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("index ") || line.hasPrefix("@@") || line.hasPrefix("-") {
             return Theme.secondaryText
         }
-        if line.hasPrefix("+") { return Color(hex: 0x7EE0A0) }
-        if line.hasPrefix("-") { return Color(hex: 0xFF8A80) }
-        if line.hasPrefix("@@") { return Color(hex: 0x8AB4F8) }
-        return .primary.opacity(0.85)
-    }
-
-    private func background(for line: Substring) -> Color {
-        if line.hasPrefix("+"), !line.hasPrefix("+++") { return Color(hex: 0x7EE0A0).opacity(0.08) }
-        if line.hasPrefix("-"), !line.hasPrefix("---") { return Color(hex: 0xFF8A80).opacity(0.08) }
-        return .clear
+        return Theme.bodyText
     }
 }

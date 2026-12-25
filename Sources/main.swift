@@ -4,5 +4,8 @@ import Foundation
 if CommandLine.arguments.contains(NextStepServer.argument) {
     NextStepServer.run()
 } else {
+    #if KOBO_DEMO
+    DemoStage.prepare()
+    #endif
     KoboApp.main()
 }

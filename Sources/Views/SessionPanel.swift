@@ -52,41 +52,35 @@ extension OpenWindowAction {
 
 /// The session over the full-screen canvas: a large panel, closed with Escape, its button or a click beside it.
 struct SessionPanel: View {
+    @Environment(SessionStore.self) private var store
     let sessionID: String
     let onClose: () -> Void
 
     var body: some View {
         ZStack {
             Color.black.opacity(0.5)
-                .ignoresSafeArea()
                 .contentShape(.rect)
                 .onTapGesture(perform: onClose)
-            SessionWindow(sessionID: sessionID)
-                .frame(maxWidth: 1180)
-                .background(Color(hex: 0x1B1B1E))
-                .clipShape(.rect(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.1)))
-                .shadow(color: .black.opacity(0.5), radius: 40, y: 16)
+            SessionWindow(sessionID: sessionID, isPanel: true)
                 .overlay(alignment: .topLeading) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .frame(width: 26, height: 26)
-                            .background(Theme.raised, in: .circle)
-                            .overlay(Circle().strokeBorder(.white.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Revenir à la toile (Échap)")
-                    .offset(x: -9, y: -9)
+                    IconButton(title: "Revenir à la toile", symbol: "xmark", iconSize: 14, backdrop: .glass, help: "Revenir à la toile (Échap)", action: onClose)
+                        .padding(10)
                 }
+                .frame(maxWidth: 1180)
+                .clipShape(.rect(cornerRadius: Theme.panelRadius, style: .continuous))
+                .panelRing(Theme.panelRadius)
+                .shadow(color: .black.opacity(0.5), radius: 32, y: 24)
                 .padding(.horizontal, 56)
                 .padding(.vertical, 36)
                 .id(sessionID)
         }
         .background {
-            Button("Revenir à la toile", action: onClose)
-                .keyboardShortcut(.cancelAction)
-                .hidden()
+            // While Claude asks for a permission, Escape refuses it instead of leaving.
+            if store.live[sessionID]?.needsAnswer != true {
+                Button("Revenir à la toile", action: onClose)
+                    .keyboardShortcut(.cancelAction)
+                    .hidden()
+            }
         }
         .transition(.opacity.combined(with: .scale(scale: 0.97)))
     }

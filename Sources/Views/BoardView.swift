@@ -11,7 +11,6 @@ struct BoardReference: Codable, Hashable {
 struct BoardView: View {
     let session: SessionSummary
     let outputs: SessionOutputs
-    let accent: Color
     var isEmbedded = true
     var onShowFile: ((SessionFile) -> Void)?
 
@@ -68,10 +67,9 @@ struct BoardView: View {
     private func board(layout: BoardLayout, folders: [String]) -> some View {
             VStack(spacing: 0) {
                 toolbar(layout: layout, folders: folders)
-                Divider()
                 canvas(layout: layout)
                 if !layout.steps.isEmpty {
-                    Divider()
+                    Hairline()
                     timeline(layout: layout)
                 }
             }
@@ -90,52 +88,35 @@ struct BoardView: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(layout.title)
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                Text("\(layout.items.count) écrans")
-                    .font(.caption)
+                    .typography(isEmbedded ? 13 : 15, isEmbedded ? 18 : 20, isEmbedded ? .semibold : .bold)
+                    .accessibilityAddTraits(.isHeader)
+                Text((isEmbedded ? "" : "\(session.projectName), ") + (layout.items.count == 1 ? "1 écran" : "\(layout.items.count) écrans"))
+                    .typography(12, isEmbedded ? 16 : 14)
                     .foregroundStyle(Theme.secondaryText)
             }
-            Spacer()
-            HStack(spacing: 2) {
-                Button {
-                    zoom(by: 1 / 1.25, around: viewportCenter)
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
-                }
-                .help("Dézoomer")
-                Button {
-                    withAnimation(.snappy) {
-                        fit(layout.bounds)
-                    }
-                } label: {
-                    Text("\(Int((scale * 100).rounded())) %")
-                        .monospacedDigit()
-                        .frame(minWidth: 44)
-                }
-                .help("Tout voir")
-                Button {
-                    zoom(by: 1.25, around: viewportCenter)
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                }
-                .help("Zoomer")
-            }
-            .buttonStyle(.borderless)
+            .lineLimit(1)
+            Spacer(minLength: 0)
             if isEmbedded {
                 Button {
                     openWindow(value: BoardReference(sessionID: session.id, folder: layout.folder))
                 } label: {
                     Label("Ouvrir en grand", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.kobo(.secondary, height: Theme.smallButtonHeight))
                 .help("Ouvrir le tableau dans sa propre fenêtre")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        // In a window of its own, the board's title sits in the title bar.
+        .padding(.leading, isEmbedded ? 20 : 104)
+        .padding(.trailing, 16)
+        .frame(height: 56)
+        .background {
+            if !isEmbedded {
+                WindowDragArea()
+            }
+        }
     }
 
     // MARK: Canvas
@@ -189,6 +170,10 @@ struct BoardView: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .clipped()
             .contentShape(.rect)
+            .overlay(alignment: .bottomLeading) {
+                ZoomControl(scale: scale, resetTitle: "Tout voir", onReset: { fit(bounds) }) { zoom(by: $0, around: viewportCenter) }
+                    .padding(16)
+            }
             .gesture(
                 DragGesture(minimumDistance: 3)
                     .onChanged { value in
@@ -230,15 +215,15 @@ struct BoardView: View {
                     .lineLimit(1)
                 if let version, item.file.versions.count > 1 {
                     Text("v\(version.number)")
-                        .foregroundStyle(isChanged ? accent.mix(with: .white, by: 0.4) : Theme.secondaryText)
+                        .foregroundStyle(isChanged ? Theme.text : Theme.secondaryText)
                 }
                 if isChanged {
                     Text(version?.number == 1 ? "nouveau" : "modifié")
                         .font(.system(size: label * 0.5, weight: .semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
-                        .background(accent.opacity(0.85), in: .capsule)
-                        .foregroundStyle(.white)
+                        .background(Theme.text, in: .capsule)
+                        .foregroundStyle(Theme.canvas)
                 }
             }
             .font(.system(size: label * 0.66, weight: .medium))
@@ -271,7 +256,7 @@ struct BoardView: View {
             .clipShape(.rect(cornerRadius: 6, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(isChanged ? accent : Color.white.opacity(version == nil ? 0 : 0.08), lineWidth: isChanged ? 3 : 1)
+                    .strokeBorder(isChanged ? Theme.text : Color.white.opacity(version == nil ? 0 : 0.08), lineWidth: isChanged ? 2 : 1)
             }
             .contentShape(.rect)
             .contextMenu {
@@ -298,25 +283,21 @@ struct BoardView: View {
         let step = layout.steps[index]
 
         return HStack(spacing: 12) {
-            Button {
-                stepIndex = max(0, index - 1)
-            } label: {
-                Image(systemName: "chevron.left")
+            HStack(spacing: 4) {
+                IconButton(title: "Étape précédente", symbol: "chevron.left", size: 28, iconSize: 12) {
+                    stepIndex = max(0, index - 1)
+                }
+                .disabled(index == 0)
+                IconButton(title: "Étape suivante", symbol: "chevron.right", size: 28, iconSize: 12) {
+                    stepIndex = index + 1 >= last ? nil : index + 1
+                }
+                .disabled(index == last)
             }
-            .disabled(index == 0)
-            .help("Étape précédente")
-            Button {
-                stepIndex = index + 1 >= last ? nil : index + 1
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .disabled(index == last)
-            .help("Étape suivante")
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(stepLabel(step, isLast: index == last))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(index == last ? Theme.secondaryText : accent.mix(with: .white, by: 0.4))
+                    .typography(12, 16, .medium)
+                    .foregroundStyle(index == last ? Theme.secondaryText : Theme.text)
                 if last > 0 {
                     Slider(
                         value: Binding(
@@ -327,20 +308,25 @@ struct BoardView: View {
                         step: 1
                     )
                     .controlSize(.small)
+                    .tint(Theme.secondaryText)
+                    .accessibilityLabel("Étape du tableau")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Toggle("Surligner", isOn: $highlightsChanges)
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+                .tint(Theme.secondaryText)
+                .typography(12, 16)
                 .help("Entourer les écrans modifiés à cette étape")
             if index != last {
                 Button("Maintenant") {
                     stepIndex = nil
                 }
+                .buttonStyle(.kobo(.secondary, height: Theme.smallButtonHeight))
             }
         }
-        .buttonStyle(.borderless)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
@@ -349,7 +335,7 @@ struct BoardView: View {
         let time = step.date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "fr_FR")))
         let count = step.changed.count
         let changes = count == 1 ? "1 écran modifié" : "\(count) écrans modifiés"
-        return isLast ? "Maintenant · dernière étape \(time) · \(changes)" : "Étape \(step.index + 1) · \(time) · \(changes)"
+        return isLast ? "Maintenant, dernière étape \(time), \(changes)" : "Étape \(step.index + 1), \(time), \(changes)"
     }
 
     // MARK: Zoom
@@ -446,17 +432,19 @@ struct BoardWindow: View {
 
     var body: some View {
         if let session = store.displayedSession(id: reference.sessionID) {
-            let style = ProjectStyle(projectName: session.projectName)
             Group {
                 if let outputs, outputs.isLoaded {
-                    BoardView(session: session, outputs: outputs.outputs, accent: style.color, isEmbedded: false)
+                    BoardView(session: session, outputs: outputs.outputs, isEmbedded: false)
                 } else {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(Color(hex: 0x161618))
-            .navigationTitle("Tableau · \(URL(fileURLWithPath: reference.folder).lastPathComponent)")
+            .foregroundStyle(Theme.text)
+            .background(Theme.canvas)
+            .background(WindowChrome())
+            .ignoresSafeArea()
+            .navigationTitle("Tableau, \(URL(fileURLWithPath: reference.folder).lastPathComponent)")
             .task(id: session.id) {
                 let model = SessionOutputsModel(session: session)
                 outputs = model
@@ -483,7 +471,7 @@ private struct ScreenPicture: View {
                 .interpolation(.high)
         } else {
             Rectangle()
-                .fill(Theme.card)
+                .fill(Theme.quietCard)
                 .overlay {
                     ProgressView()
                         .controlSize(.small)
